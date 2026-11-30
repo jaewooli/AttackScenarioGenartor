@@ -700,6 +700,23 @@ rules:
           factor: 0.75
         - when: { config: [$svc, auth.lockout, true] }
           factor: 0.80
+        # 11-30 표현력 실험(docs/expressiveness-audit.md)에서 추가: 적을 수 있었지만 읽지 않던 세부
+        - when: { config: [$svc, auth.default_credentials, true] }
+          factor: 2.00
+        - when: { any: [ { config: [$svc, vuln.remote_code_execution, known_exploited] }, { config: [$host, vuln.remote_code_execution, known_exploited] } ] }
+          factor: 2.60
+        - when: { any: [ { config: [$svc, vuln.remote_code_execution, known] }, { config: [$host, vuln.remote_code_execution, known] } ] }
+          factor: 2.00
+        - when: { any: [ { config: [$svc, vuln.remote_code_execution, suspected] }, { config: [$host, vuln.remote_code_execution, suspected] } ] }
+          factor: 1.30
+        - when: { any: [ { config: [$svc, vuln.remote_code_execution, none] }, { config: [$host, vuln.remote_code_execution, none] } ] }
+          factor: 0.60
+        - when: { config: [$host, host.exploit_protection, true] }
+          factor: 0.70
+        - when: { config: [$host, network.intrusion_prevention, true] }
+          factor: 0.75
+        - when: { config: [$host, host.execution_control, enforce] }
+          factor: 0.80
 
   - id: R10-managed
     name: "관리형 서비스 직접 침해"
@@ -732,6 +749,18 @@ rules:
           factor: 0.75
         - when: { config: [$svc, auth.lockout, true] }
           factor: 0.80
+        - when: { config: [$svc, auth.default_credentials, true] }
+          factor: 2.00
+        - when: { config: [$svc, vuln.remote_code_execution, known_exploited] }
+          factor: 2.60
+        - when: { config: [$svc, vuln.remote_code_execution, known] }
+          factor: 2.00
+        - when: { config: [$svc, vuln.remote_code_execution, suspected] }
+          factor: 1.30
+        - when: { config: [$svc, vuln.remote_code_execution, none] }
+          factor: 0.60
+        - when: { config: [$svc, network.intrusion_prevention, true] }
+          factor: 0.75
 
   - id: R10b
     name: "로컬 권한 상승"
@@ -753,10 +782,25 @@ rules:
           factor: 2.15
         - when: { config: [$host, host.patch_currency, current] }
           factor: 0.65
-        - when: { config: [$host, host.os_hardening, strict] }
+        # 11-30: 'strict'는 사전에 없는 값이라 발동하지 않았음 (허용값 none/partial/baseline). 로더가 값도 검사하도록 함
+        - when: { config: [$host, host.os_hardening, baseline] }
           factor: 0.60
+        - when: { config: [$host, host.os_hardening, partial] }
+          factor: 0.85
         - when: { config: [$host, host.endpoint_protection, true] }
           factor: 0.75
+        - when: { config: [$host, host.exploit_protection, true] }
+          factor: 0.75
+        - when: { config: [$host, host.execution_control, enforce] }
+          factor: 0.60
+        - when: { config: [$host, vuln.privilege_escalation, known_exploited] }
+          factor: 2.60
+        - when: { config: [$host, vuln.privilege_escalation, known] }
+          factor: 2.00
+        - when: { config: [$host, vuln.privilege_escalation, suspected] }
+          factor: 1.30
+        - when: { config: [$host, vuln.privilege_escalation, none] }
+          factor: 0.60
 
   - id: R11
     name: "관리 주체 경유 제어"

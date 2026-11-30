@@ -26,7 +26,7 @@ from typing import Any, Iterator
 
 from ..ir.validate import profile_variants
 from ..rules.loader import RULES_DIR, WHEN_CLAUSES, load_rules
-from .common import graph_for_profile, initial_facts, resolve_profiles
+from .common import graph_for_profile, initial_facts, resolve_profiles, segment_notes
 from .dag import evaluate_goals
 from .graph import InfraGraph, is_group_ref, strip_group_prefix
 from .model import CAPABILITY_FACTOR, PRIVILEGE_ORDER, DerivationStep, Fact, VariantResult, obj_confidence, priv_at_least, unwrap_attr
@@ -227,7 +227,7 @@ class RuleEvaluator:
         """
         self.facts = set(facts)
         derivs = defaultdict(list, {k: list(v) for k, v in derivs.items()})
-        index: dict[tuple[str, Fact, tuple[Fact, ...]], int] = {}
+        index: dict[tuple[str, Fact, tuple[Fact, ...], str], int] = {}
         active = [r for r in self.rules if r.category != "discovery" or self.knowledge == "uninformed"]
         self._pending = []
         self._semi_naive = semi_naive
@@ -244,9 +244,10 @@ class RuleEvaluator:
                 new_steps.extend(self._apply(rule, delta if semi_naive else None))
             delta = set()
             for step in new_steps:
-                key = (step.rule_id, step.conclusion, step.premises)
+                # 같은 규칙·전제·결론이라도 변수 바인딩(note)이 다르면 다른 기회다 (예: 한 서버의 노출 서비스 둘, 11-30 C08)
+                key = (step.rule_id, step.conclusion, step.premises, step.note)
                 if key in index:
-                    # 같은 전제에서 같은 결론: 확률이 더 높은 바인딩만 남긴다 (noisy-OR 이중 계산 방지)
+                    # 같은 바인딩이 다른 IR 근거로 다시 나오면 확률이 더 높은 것만 남긴다 (이중 계산 방지)
                     steps = derivs[step.conclusion]
                     i = index[key]
                     if step.prob > steps[i].prob:
@@ -285,11 +286,6 @@ class RuleEvaluator:
         """knows 전제만 모자랐던 바인딩을 다시 맞춘다. 맞으면 단계를 만들고 목록에서 뺀다."""
         keep: list[tuple[CompiledRule, list[FactPattern], Bind]] = []
         for rule, knows_pats, wb in self._pending:
-            if any(
-                p.kind == "foothold" and PRIVILEGE_ORDER[p.args[1]] < self._top_level.get(p.args[0], -1)
-                for p in wb.premises
-            ):
-                continue  # 더 높은 거점이 생겨 기준 구현이라면 이 바인딩을 더는 만들지 않는다 (그 바인딩은 따로 평가됨)
             fb = self._match_knows(rule, knows_pats, wb)
             if fb is None:
                 keep.append((rule, knows_pats, wb))
@@ -324,13 +320,26 @@ class RuleEvaluator:
                 yield from self._emit(rule, fb)
 
     def _emit(self, rule: CompiledRule, b: Bind) -> Iterator[DerivationStep]:
-        factor = 1.0  # IR 근거가 아닌 계수 (modifiers × 역량 계수)
-        for cond, mf in rule.modifiers:
-            if next(iter(self._solve(rule, [cond], b)), None) is not None:
+        factor = 1.0  # 확정된 계수 (확신도 1인 근거의 modifiers × 역량 계수)
+        cond: list[tuple[tuple[tuple[str, float], ...], float]] = []
+        expected = 1.0  # 불확실한 modifier의 기대 계수 (점 추정용)
+        have = set(b.evidence)
+        for mcond, mf in rule.modifiers:
+            mb = next(iter(self._solve(rule, [mcond], b)), None)
+            if mb is None:
+                continue
+            unsure = tuple(e for e in mb.evidence if e not in have and e[1] < 1.0)
+            if not unsure:
                 factor *= mf
+                continue
+            q = 1.0
+            for _, c in unsure:
+                q *= c
+            cond.append((unsure, mf))
+            expected *= q * mf + (1.0 - q)
         if rule.capability_scale:
             factor *= self.cap
-        p = round(min(PROB_MAX, rule.base_mean * factor * b.conf), 4)
+        p = round(min(PROB_MAX, rule.base_mean * factor * expected * b.conf), 4)
         if p <= 0.0:
             return
         sources = tuple(k for k, _ in b.evidence)
@@ -339,23 +348,20 @@ class RuleEvaluator:
             if concl in b.premises:
                 continue  # 자기 자신을 다시 유도하는 단계는 만들지 않는다
             note = ", ".join(f"{k}={v}" for k, v in b.env if not str(k).startswith("_"))
-            yield DerivationStep(rule.id, concl, b.premises, p, note, sources, factor, b.evidence)
+            yield DerivationStep(rule.id, concl, b.premises, p, note, sources, factor, b.evidence, tuple(cond))
 
     # ------------------------------------------------------------------ 사실 패턴
     def _match_fact(self, rule: CompiledRule, pat: FactPattern, b: Bind) -> Iterator[Bind]:
         if pat.kind == "foothold":
-            # foothold(asset, level): level 이상인 거점 중 자산별 최고 수준 사실 하나와 맞춘다
+            # foothold(asset, level): level 이상인 거점 사실 하나하나와 맞춘다 (각각 별도 유도 단계 = OR 대안).
+            # 11-30 전에는 자산별 최고 수준 하나와만 맞췄는데, 낮은 수준과 높은 수준이 같은 반복에 생기면
+            # 낮은 수준 경로(예: user → R10b → admin)가 사라져 확률이 낮아졌다 (표현력 실험 S03)
             a_expr, min_lvl_expr = pat.args
             min_lvl = str(self._value(min_lvl_expr, b) or "none")
-            best: dict[str, Fact] = {}
             for f in self._facts_by_kind.get("foothold", ()):
                 if not priv_at_least(f.args[1], min_lvl):
                     continue
-                cur = best.get(f.args[0])
-                if cur is None or PRIVILEGE_ORDER[f.args[1]] > PRIVILEGE_ORDER[cur.args[1]]:
-                    best[f.args[0]] = f
-            for asset_id, f in best.items():
-                nb = self._unify(rule, a_expr, asset_id, b)
+                nb = self._unify(rule, a_expr, f.args[0], b)
                 if nb is not None:
                     yield nb.with_premise(f)
             return
@@ -775,6 +781,8 @@ def analyze_doc_rules(
     base = InfraGraph(doc)
     if rules is None:
         rules = load_ruleset()
+    if notes is not None:
+        notes.extend(segment_notes(base))
     out: list[VariantResult] = []
     for prof in resolve_profiles(base, notes):
         graph = graph_for_profile(doc, prof, base)

@@ -828,10 +828,19 @@
               "ports": {
                 "type": "array",
                 "items": {
-                  "type": "integer",
-                  "minimum": 0,
-                  "maximum": 65535
-                }
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 65535
+                    },
+                    {
+                      "type": "string",
+                      "pattern": "^[0-9]{1,5}-[0-9]{1,5}$"
+                    }
+                  ]
+                },
+                "description": "포트 번호 또는 'a-b' 범위"
               },
               "protocol": {
                 "enum": [
@@ -843,6 +852,13 @@
               },
               "via": {
                 "$ref": "#/$defs/ref"
+              },
+              "effect": {
+                "enum": [
+                  "allow",
+                  "deny"
+                ],
+                "description": "deny = 이 도달을 막음 (allow보다 우선). 그룹 허용 중 일부 자산만 막을 때"
               }
             }
           }

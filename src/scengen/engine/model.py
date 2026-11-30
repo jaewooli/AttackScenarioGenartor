@@ -82,6 +82,9 @@ class DerivationStep:
     # 성공 확률 = min(PROB_MAX, θ(규칙 beta 표본) × factor), 그리고 evidence의 IR 근거가 모두 참일 때만 성공
     factor: float | None = None
     evidence: tuple[tuple[str, float], ...] = ()
+    # 확신도가 1보다 작은 IR 값에 걸린 modifier: (그 modifier가 쓴 근거들, 계수). 근거가 모두 참인 표본에서만 계수를 곱한다.
+    # 점 추정(prob)에는 기대값 q × 계수 + (1 − q)로 들어간다 (q = 근거 확신도의 곱)
+    cond_factors: tuple[tuple[tuple[tuple[str, float], ...], float], ...] = ()
 
 
 @dataclass

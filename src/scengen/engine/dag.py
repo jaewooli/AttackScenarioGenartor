@@ -23,7 +23,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import Any
 
-from .common import egress_prob, foothold_fact_for
+from .common import egress_path, foothold_fact_for
 from .goals import generate_auto_goals
 from .graph import InfraGraph, strip_group_prefix
 from .model import DerivationStep, Fact, GoalOutcome
@@ -42,6 +42,7 @@ class CondNode:
     fact: Fact | None = None
     factor: float = 1.0
     label: str = ""
+    evidence_key: str = ""  # factor를 몬테카를로 근거로 뽑을 때의 키 (같은 반출 경로를 쓰는 잎끼리 공유)
 
     def leaf_facts(self) -> list[Fact]:
         if self.op == "fact":
@@ -137,13 +138,14 @@ def build_condition(
     if "any" in cond:
         return CondNode("any", tuple(build_condition(c, graph, facts, egress) for c in cond["any"]))
 
-    def leaf(f: Fact, factor: float = 1.0, label: str = "") -> CondNode:
-        return CondNode("fact", fact=f, factor=factor, label=label) if f in facts else NEVER
+    def leaf(f: Fact, factor: float = 1.0, label: str = "", key: str = "") -> CondNode:
+        return CondNode("fact", fact=f, factor=factor, label=label, evidence_key=key) if f in facts else NEVER
 
     if "exfiltrated" in cond:
         did = str(cond["exfiltrated"])
-        ok, p = egress_prob(graph, facts, did, egress)
-        return leaf(Fact.data_access(did, "read"), p, f"egress={egress}") if ok else NEVER
+        ok, p, src = egress_path(graph, facts, did, egress)
+        key = f"egress:{src}" if src else ""
+        return leaf(Fact.data_access(did, "read"), p, f"egress={egress}", key) if ok else NEVER
     if "read" in cond:
         return leaf(Fact.data_access(str(cond["read"]), "read"))
     if "tampered" in cond or "destroyed" in cond:

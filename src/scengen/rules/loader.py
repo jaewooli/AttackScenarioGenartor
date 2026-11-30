@@ -84,6 +84,13 @@ def _walk_when(clause: Any, errors: list[str], rels: set[str], cfgs: set[str], p
                 cfgs.add(ckey)
                 if ckey not in CONFIG_KEYS:
                     errors.append(f"{prefix}.config: 설정 키 사전에 없는 키 '{ckey}'")
+                elif k == "config" and not (isinstance(v[2], str) and v[2].startswith("$")):
+                    # 값도 사전으로 검사한다 (사전에 없는 값을 비교하는 절은 영원히 발동하지 않음. 11-30 R10b 'strict' 사례)
+                    spec = CONFIG_KEYS[ckey]
+                    val = [v[2]] if spec.kind == "set" else v[2]
+                    problem = spec.check(val)
+                    if problem:
+                        errors.append(f"{prefix}.config: '{ckey}' 값 {v[2]!r}이(가) 사전과 맞지 않음 ({problem})")
         elif k == "reaches":
             rels.add("reaches")
 

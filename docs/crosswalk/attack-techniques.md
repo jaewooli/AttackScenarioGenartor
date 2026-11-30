@@ -49,10 +49,10 @@
 | [T1005](https://attack.mitre.org/techniques/T1005) | Data from Local System | 236 | 상태 전이 | ✅ 표현 가능 | `relation:hosts`, `relation:contains` | 서버 위 저장소의 데이터 |
 | [T1041](https://attack.mitre.org/techniques/T1041) | Exfiltration Over C2 Channel | 211 | 상태 전이 | ✅ 표현 가능 | `relation:reaches`, `config:network.dlp`, `field:attacker_profile.egress` | 외부로 닿는 경로 + 유출 통제 |
 | [T1055](https://attack.mitre.org/techniques/T1055) | Process Injection | 88 | 상태 전이 | ✅ 표현 가능 | `relation:runs`, `config:host.privileged_process_protection`, `config:host.behavior_prevention` | 다른 계정으로 도는 프로세스 |
-| [T1190](https://attack.mitre.org/techniques/T1190) | Exploit Public-Facing Application | 77 | 상태 전이 | ✅ 표현 가능 | `relation:reaches`, `field:asset.service+network_device.version`, `config:app.secure_development`, `config:host.patch_currency` | 외부에서 닿는 서비스의 취약점 |
+| [T1190](https://attack.mitre.org/techniques/T1190) | Exploit Public-Facing Application | 77 | 상태 전이 | ✅ 표현 가능 | `relation:reaches`, `field:asset.service+network_device.version`, `config:app.secure_development`, `config:host.patch_currency`, `config:vuln.remote_code_execution` | 외부에서 닿는 서비스의 취약점 |
 | [T1078](https://attack.mitre.org/techniques/T1078) | Valid Accounts | 68 | 상태 전이 | ✅ 표현 가능 | `relation:authenticates_to`, `relation:grants`, `config:account.dormant`, `config:auth.mfa` | 유효한 계정으로 로그인 |
 | [T1189](https://attack.mitre.org/techniques/T1189) | Drive-by Compromise | 45 | 상태 전이 | ✅ 표현 가능 | `relation:reaches`, `config:network.web_filtering`, `config:host.exploit_protection`, `config:org.user_training` | 사용자 단말의 웹 접속 |
-| [T1068](https://attack.mitre.org/techniques/T1068) | Exploitation for Privilege Escalation | 44 | 상태 전이 | ✅ 표현 가능 | `config:host.patch_currency`, `field:asset.host.os`, `config:host.exploit_protection` | 호스트 취약점 |
+| [T1068](https://attack.mitre.org/techniques/T1068) | Exploitation for Privilege Escalation | 44 | 상태 전이 | ✅ 표현 가능 | `config:host.patch_currency`, `field:asset.host.os`, `config:host.exploit_protection`, `config:vuln.privilege_escalation` | 호스트 취약점 |
 | [T1133](https://attack.mitre.org/techniques/T1133) | External Remote Services | 43 | 상태 전이 | ✅ 표현 가능 | `relation:reaches`, `relation:authenticates_to`, `config:auth.mfa`, `field:asset.role` | 외부에서 닿는 원격 접속 서비스(VPN 등) |
 | [T1555](https://attack.mitre.org/techniques/T1555) | Credentials from Password Stores | 42 | 상태 전이 | ✅ 표현 가능 | `relation:stores` | 비밀번호 저장소 (stores.location) |
 | [T1020](https://attack.mitre.org/techniques/T1020) | Automated Exfiltration | 32 | 상태 전이 | ✅ 표현 가능 | `relation:reaches`, `config:network.dlp` | 자동 유출 (경로 조건 동일) |
@@ -60,7 +60,7 @@
 | [T1091](https://attack.mitre.org/techniques/T1091) | Replication Through Removable Media | 28 | 상태 전이 | ✅ 표현 가능 | `config:host.removable_media_restricted`, `field:attacker_profile.start` | 이동식 매체 |
 | [T1040](https://attack.mitre.org/techniques/T1040) | Network Sniffing | 28 | 상태 전이 | ✅ 표현 가능 | `field:asset.groups`, `config:transport.encryption` | 같은 구간 + 암호화되지 않은 통신 |
 | [T1110](https://attack.mitre.org/techniques/T1110) | Brute Force | 26 | 상태 전이 | ✅ 표현 가능 | `relation:reaches`, `config:auth.password_policy`, `config:auth.lockout`, `config:auth.mfa` | 로그인 서비스 + 비밀번호 정책·잠금·다중 인증 |
-| [T1210](https://attack.mitre.org/techniques/T1210) | Exploitation of Remote Services | 26 | 상태 전이 | ✅ 표현 가능 | `relation:reaches`, `field:asset.service+network_device.version`, `config:host.patch_currency` | 내부 서비스 취약점 |
+| [T1210](https://attack.mitre.org/techniques/T1210) | Exploitation of Remote Services | 26 | 상태 전이 | ✅ 표현 가능 | `relation:reaches`, `field:asset.service+network_device.version`, `config:host.patch_currency`, `config:vuln.remote_code_execution` | 내부 서비스 취약점 |
 | [T1025](https://attack.mitre.org/techniques/T1025) | Data from Removable Media | 24 | 상태 전이 | ✅ 표현 가능 | `config:host.removable_media_restricted` | 이동식 매체 |
 | [T1134](https://attack.mitre.org/techniques/T1134) | Access Token Manipulation | 23 | 상태 전이 | ✅ 표현 가능 | `relation:session`, `relation:runs`, `config:host.privileged_process_protection` | 같은 호스트의 다른 주체 세션·프로세스 |
 | [T1030](https://attack.mitre.org/techniques/T1030) | Data Transfer Size Limits | 21 | 상태 전이 | ✅ 표현 가능 | `relation:reaches`, `config:network.dlp` | 분할 전송 (경로 조건 동일) |

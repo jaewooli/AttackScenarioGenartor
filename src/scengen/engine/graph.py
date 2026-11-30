@@ -10,6 +10,24 @@ from .model import obj_confidence, unwrap_attr
 
 GROUP_PREFIX = "group:"
 
+# 망 구간 그룹 종류 (같은 구간 상호 도달 가정 `network.intra_segment_reach`, 자동 시작점 후보)
+SEGMENT_KINDS = ("subnet", "vlan", "network_segment", "dmz", "wireless", "vpc", "vcn")
+INTRA_SEGMENT_KEY = "network.intra_segment_reach"
+
+
+def port_matches(ports: Any, port: int) -> bool:
+    """reaches.ports(정수 또는 'a-b' 범위 목록)에 port가 들어가는지."""
+    if not isinstance(ports, list):
+        return True
+    for p in ports:
+        if isinstance(p, int) and p == port:
+            return True
+        if isinstance(p, str) and "-" in p:
+            lo, hi = (int(x) for x in p.split("-", 1))
+            if lo <= port <= hi:
+                return True
+    return False
+
 
 def is_group_ref(ref: str) -> bool:
     return ref.startswith(GROUP_PREFIX)
@@ -66,6 +84,19 @@ class InfraGraph:
             self.rel_index_to[(r["type"], r["to"])].append(len(lst))
             lst.append(r)
 
+        # 거부(effect: deny) 도달 규칙은 허용 후보에서 빼고 따로 둔다 (거부 우선)
+        reach_all = self.by_type.get("reaches", [])
+        self.reach_deny: list[dict[str, Any]] = [r for r in reach_all if r.get("effect") == "deny"]
+        if self.reach_deny:
+            self.by_type["reaches"] = [r for r in reach_all if r.get("effect") != "deny"]
+            for k in [k for k in self.rel_index_from if k[0] == "reaches"]:
+                del self.rel_index_from[k]
+            for k in [k for k in self.rel_index_to if k[0] == "reaches"]:
+                del self.rel_index_to[k]
+            for i, r in enumerate(self.by_type["reaches"]):
+                self.rel_index_from[("reaches", r["from"])].append(i)
+                self.rel_index_to[("reaches", r["to"])].append(i)
+
         self._asset_pos: dict[str, int] = {aid: i for i, aid in enumerate(self.assets)}
         self._reach_cand_cache: dict[str, list[str]] = {}
 
@@ -87,6 +118,21 @@ class InfraGraph:
             for gid in asset.get("groups") or []:
                 eff |= self._group_ancestors.get(gid, {gid})
             self._asset_groups[aid] = eff
+
+        # 같은 구간 상호 도달: 가정이 켜진 망 구간(직접 소속 그룹) → (확신도, 소속 자산)
+        self.open_segments: dict[str, float] = {}
+        for gid, g in self.groups.items():
+            if g.get("kind") not in SEGMENT_KINDS:
+                continue
+            val, conf, src = self.get_group_config(gid, INTRA_SEGMENT_KEY)
+            if val is True:
+                self.open_segments[gid] = conf if src != "unknown" else 1.0
+        self._segment_members: dict[str, list[str]] = defaultdict(list)
+        if self.open_segments:
+            for aid, asset in self.assets.items():
+                for gid in asset.get("groups") or []:
+                    if gid in self.open_segments:
+                        self._segment_members[gid].append(aid)
 
     def _is_excluded_ref(self, ref: str) -> bool:
         if is_group_ref(ref):
@@ -148,6 +194,36 @@ class InfraGraph:
             return unwrap_attr(self.defaults[key], default)
         return default, 0.0, "unknown"
 
+    def get_group_config(self, group_id: str, key: str, default: Any = None) -> tuple[Any, float, str]:
+        """그룹 설정 값 (그룹 > 상위 그룹 > context.defaults)."""
+        cur: str | None = group_id
+        seen: set[str] = set()
+        while cur and cur not in seen:
+            seen.add(cur)
+            g = self.groups.get(cur)
+            if not g:
+                break
+            gcfg = g.get("config") or {}
+            if key in gcfg:
+                return unwrap_attr(gcfg[key], default)
+            cur = g.get("parent")
+        if key in self.defaults:
+            return unwrap_attr(self.defaults[key], default)
+        return default, 0.0, "unknown"
+
+    def _denied(self, src_asset: str, dst_asset: str, port: int | None, protocol: str | None) -> bool:
+        """거부 도달 규칙이 이 연결을 막는지. 포트가 적힌 거부는 그 포트만 막는다 (포트를 묻지 않으면 막지 않음)."""
+        for r in self.reach_deny:
+            if not (self.matches_target(src_asset, r["from"]) and self.matches_target(dst_asset, r["to"])):
+                continue
+            if "ports" in r and (port is None or not port_matches(r["ports"], port)):
+                continue
+            r_proto = r.get("protocol")
+            if r_proto and r_proto != "any" and protocol is not None and r_proto != protocol:
+                continue
+            return True
+        return False
+
     def can_reach(
         self,
         src_asset: str,
@@ -158,9 +234,13 @@ class InfraGraph:
         """src_asset에서 dst_asset(특정 포트·프로토콜 옵션)으로 도달 가능한 reaches 엣지 목록.
 
         via 경유 장비나 routes_via 라우팅 장비가 scope.exclude로 제외된 경우 도달 불가로 처리한다.
+        거부 규칙(effect: deny)이 맞으면 허용 규칙과 상관없이 도달 불가다.
+        같은 구간 상호 도달 가정(`network.intra_segment_reach`)이 켜진 구간에 함께 직접 속하면 그 확신도로 도달한다.
         """
         if src_asset == dst_asset:
             return [ReachMatch(src_asset, dst_asset, 1.0, {"type": "local"})]
+        if self.reach_deny and self._denied(src_asset, dst_asset, port, protocol):
+            return []
 
         # 출발·도착 그룹 중 한쪽에만 속한 그룹에 routes_via가 지정되어 있고, 그 장비가 모두 제외된 경우 도달 불가
         src_groups = self.asset_groups(src_asset)
@@ -182,15 +262,20 @@ class InfraGraph:
             via = r.get("via")
             if via is not None and via not in self.assets:
                 continue
-            if port is not None and "ports" in r:
-                ports = r["ports"]
-                if isinstance(ports, list) and port not in ports:
-                    continue
+            if port is not None and "ports" in r and not port_matches(r["ports"], port):
+                continue
             if protocol is not None and "protocol" in r:
                 r_proto = r["protocol"]
                 if r_proto and r_proto != "any" and r_proto != protocol:
                     continue
             matches.append(ReachMatch(src_asset, dst_asset, obj_confidence(r), r))
+        if self.open_segments:
+            src_direct = set(self.assets.get(src_asset, {}).get("groups") or [])
+            for gid in self.assets.get(dst_asset, {}).get("groups") or []:
+                if gid in src_direct and gid in self.open_segments:
+                    ref = GROUP_PREFIX + gid
+                    rel = {"type": "reaches", "from": ref, "to": ref, "source": "assumed", "note": INTRA_SEGMENT_KEY}
+                    matches.append(ReachMatch(src_asset, dst_asset, self.open_segments[gid], rel))
         return matches
 
     def reach_candidates(self, src_asset: str) -> list[str]:
@@ -208,6 +293,9 @@ class InfraGraph:
         for ref in refs:
             for i in self.rel_index_from.get(("reaches", ref), ()):
                 cands.update(self.expand_ref_assets(all_reaches[i]["to"]))
+        for gid in self.assets.get(src_asset, {}).get("groups") or []:
+            if gid in self.open_segments:
+                cands.update(self._segment_members[gid])
         out = sorted(cands, key=self._asset_pos.__getitem__)
         self._reach_cand_cache[src_asset] = out
         return out

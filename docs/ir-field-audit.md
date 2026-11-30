@@ -103,9 +103,10 @@
 ### relation
 | 필드 | 엔진이 읽는 곳 | 얻을 수 있는 곳 | 판정 |
 |---|---|---|---|
-| `relation.reaches.ports` | N | IaC(보안 그룹), 방화벽 규칙 | 핵심 |
+| `relation.reaches.ports` | N (포트 번호 또는 `a-b` 범위) | IaC(보안 그룹), 방화벽 규칙 | 핵심 |
 | `relation.reaches.protocol` | N | IaC | 핵심 |
 | `relation.reaches.via` | N (경유 장비 방향성) | IaC(라우팅) | 핵심 |
+| `relation.reaches.effect` | N (거부 우선, 11-30 표현력 실험 N06에서 추가) | IaC(보안 그룹 거부 규칙), 방화벽 규칙 | 핵심 |
 | `relation.runs.as` | R4 | DIR(서비스 계정), 호스트 정보 | 핵심·사전분포 필수 |
 | `relation.runs.privilege` | R4 (얻는 권한 수준) | 호스트 정보 | 핵심·사전분포 필수 |
 | `relation.has_permission.action` | R3 | DIR, IaC(IAM) | 핵심 |

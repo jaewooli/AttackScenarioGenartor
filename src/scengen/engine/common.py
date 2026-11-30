@@ -8,8 +8,11 @@ from __future__ import annotations
 from collections import defaultdict
 from typing import Any
 
-from .graph import InfraGraph, is_group_ref, strip_group_prefix
+from .graph import SEGMENT_KINDS, InfraGraph, is_group_ref, strip_group_prefix
 from .model import PRIVILEGE_ORDER, DerivationStep, Fact, obj_confidence, priv_at_least
+
+# 외부 전송 통제(network.dlp)가 반출 경로의 출발 자산(또는 그 망)에 적용되면 반출 경로 확신도에 곱한다
+DLP_FACTOR = 0.5
 
 def best_footholds(facts: set[Fact]) -> dict[str, str]:
     """자산별 현재 최고 foothold 권한 수준을 반환한다."""
@@ -37,7 +40,6 @@ ATTACKER_NODE_PREFIX = "attacker@"
 
 # 자동 시작점 후보 (docs/attacker-state.md 4.1)
 USER_ENDPOINT_ROLES = ("workstation", "jump_host", "mobile_device")
-SEGMENT_KINDS = ("subnet", "vlan", "network_segment", "dmz", "wireless", "vpc", "vcn")
 MAX_AUTO_PER_CATEGORY = 10
 
 
@@ -128,17 +130,19 @@ def initial_facts(graph: InfraGraph, profile: dict[str, Any], knowledge: str) ->
     return facts, derivs
 
 
-def egress_prob(graph: InfraGraph, facts: set[Fact], data_id: str, egress: str) -> tuple[bool, float]:
-    """data_id를 외부로 반출할 수 있는지(assumed_open vs from_ir) 판정한다."""
-    if Fact.data_access(data_id, "read") not in facts:
-        return False, 0.0
-    if egress == "assumed_open":
-        return True, 1.0
+def _dlp(graph: InfraGraph, asset_id: str) -> float:
+    val, _, _ = graph.get_config(asset_id, "network.dlp")
+    return DLP_FACTOR if val is True else 1.0
 
-    # from_ir: 데이터를 읽을 수 있는 저장소/호스트(또는 거점이 있는 자산) 중 external로 나가는 경로 확인
+
+def egress_path(graph: InfraGraph, facts: set[Fact], data_id: str, egress: str) -> tuple[bool, float, str]:
+    """egress_prob과 같고, 고른 반출 출발 자산(몬테카를로에서 같은 경로를 쓰는 데이터끼리 공유할 근거 키)도 돌려준다."""
+    if Fact.data_access(data_id, "read") not in facts:
+        return False, 0.0, ""
+    if egress == "assumed_open":
+        return True, 1.0, ""
     best_fh = best_footholds(facts)
-    best_p = 0.0
-    # 1) 데이터를 담은 저장소/호스트에서 직접 external로 나가는 경우
+    best_p, best_src = 0.0, ""
     for cr in graph.by_type.get("contains", []):
         if cr["to"] != data_id:
             continue
@@ -146,14 +150,54 @@ def egress_prob(graph: InfraGraph, facts: set[Fact], data_id: str, egress: str) 
         candidates = [store_id] + [r["from"] for r in graph.by_type.get("hosts", []) if r["to"] == store_id]
         for cid in candidates:
             for m in graph.has_egress_to_external(cid):
-                best_p = max(best_p, m.confidence)
-    # 2) 또는 공격자가 확보한 거점(user 이상) 중 external로 나가는 경로가 있는 경우
+                p = m.confidence * _dlp(graph, cid)
+                if p > best_p:
+                    best_p, best_src = p, cid
     if best_p == 0.0:
         for aid, lvl in best_fh.items():
             if priv_at_least(lvl, "user"):
                 for m in graph.has_egress_to_external(aid):
-                    best_p = max(best_p, m.confidence)
-    return (best_p > 0.0), best_p
+                    p = m.confidence * _dlp(graph, aid)
+                    if p > best_p:
+                        best_p, best_src = p, aid
+    return (best_p > 0.0), best_p, best_src
+
+
+def egress_prob(graph: InfraGraph, facts: set[Fact], data_id: str, egress: str) -> tuple[bool, float]:
+    """data_id를 외부로 반출할 수 있는지(assumed_open vs from_ir) 판정한다.
+
+    from_ir: 데이터를 담은 저장소·호스트, 없으면 공격자가 user 이상으로 쥔 거점에서 external로 나가는 경로 중 확신도 최대.
+    출발 자산에 `network.dlp: true`가 적용되면(자산·망·context 순) 경로 확신도 × DLP_FACTOR.
+    assumed_open은 "반출 경로는 열려 있다고 가정"이므로 통제도 반영하지 않는다.
+    """
+    ok, p, _ = egress_path(graph, facts, data_id, egress)
+    return ok, p
+
+
+def segment_notes(graph: InfraGraph) -> list[str]:
+    """호스트가 둘 이상인 망 구간 중 내부 도달 규칙도, 상호 도달 가정(network.intra_segment_reach)도 없는 구간 안내.
+
+    reaches는 허용 목록이라 적지 않은 구간 내부 이동은 분석되지 않는다. 조용히 가정하지 않고 알린다.
+    """
+    silent: list[str] = []
+    reaches = graph.by_type.get("reaches", [])
+    for gid, g in graph.groups.items():
+        if g.get("kind") not in SEGMENT_KINDS or gid in graph.open_segments:
+            continue
+        members = [a for a, asset in graph.assets.items() if gid in (asset.get("groups") or [])
+                   and asset.get("type") == "host"]
+        if len(members) < 2:
+            continue
+        side = {f"group:{gid}", *members}
+        if any(r["from"] in side and r["to"] in side for r in reaches):
+            continue
+        silent.append(gid)
+    if not silent:
+        return []
+    return [
+        f"망 구간 {', '.join(silent)}: 호스트가 여럿인데 구간 내부 도달 규칙이 없어 구간 안 이동은 분석하지 않음. "
+        "서로 닿는다고 가정하려면 그룹에 network.intra_segment_reach: true (확신도는 confidence)"
+    ]
 
 
 def resolve_profiles(graph: InfraGraph, notes: list[str] | None = None) -> list[dict[str, Any]]:

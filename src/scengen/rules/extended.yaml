@@ -115,3 +115,196 @@ rules:
     probability:
       base: { kind: beta, alpha: 4.5, beta: 5.5 }
       capability_scale: false
+
+  # ---- 11-30 인프라 표현력 실험(docs/expressiveness-audit.md)에서 추가한 규칙 ----
+  - id: R10-priv
+    name: "고권한으로 실행되는 노출 서비스 침해"
+    category: transition
+    attack_techniques: [T1190, T1210]
+    vars:
+      src: { type: asset }
+      host: { type: asset, asset_type: host }
+      svc: { type: asset, asset_type: service }
+      lvl: { type: level }
+    when:
+      - neq: [$src, $host]
+      - relation: { type: runs, from: $host, to: $svc, privilege: $lvl }
+      - any:
+          - eq: [$lvl, system]
+          - eq: [$lvl, admin]
+      - reaches: { from: $src, to: $host, port: $svc.port, protocol: $svc.protocol }
+    requires:
+      - foothold($src, none)
+      - knows($host)
+    adds:
+      - foothold($host, $lvl)
+    probability:
+      base: { kind: beta, alpha: 3.5, beta: 6.5 }
+      capability_scale: true
+      modifiers:
+        - when: { config: [$svc, app.secure_development, true] }
+          factor: 0.55
+        - when: { config: [$svc, network.application_filtering, true] }
+          factor: 0.70
+        - when: { config: [$host, host.patch_currency, lagging] }
+          factor: 1.80
+        - when: { config: [$host, host.patch_currency, current] }
+          factor: 0.75
+        - when: { all: [ { config_set: [$svc, auth.methods] }, { not: { config: [$svc, access.anonymous, true] } } ] }
+          factor: 0.40
+        - when: { config: [$svc, auth.default_credentials, true] }
+          factor: 2.00
+        - when: { any: [ { config: [$svc, vuln.remote_code_execution, known_exploited] }, { config: [$host, vuln.remote_code_execution, known_exploited] } ] }
+          factor: 2.60
+        - when: { any: [ { config: [$svc, vuln.remote_code_execution, known] }, { config: [$host, vuln.remote_code_execution, known] } ] }
+          factor: 2.00
+        - when: { any: [ { config: [$svc, vuln.remote_code_execution, suspected] }, { config: [$host, vuln.remote_code_execution, suspected] } ] }
+          factor: 1.30
+        - when: { any: [ { config: [$svc, vuln.remote_code_execution, none] }, { config: [$host, vuln.remote_code_execution, none] } ] }
+          factor: 0.60
+        - when: { config: [$host, host.exploit_protection, true] }
+          factor: 0.70
+        - when: { config: [$host, network.intrusion_prevention, true] }
+          factor: 0.75
+
+  - id: R10-device
+    name: "노출된 네트워크 장비(VPN·방화벽·라우터) 침해"
+    category: transition
+    attack_techniques: [T1190, T1133]
+    vars:
+      src: { type: asset }
+      dev: { type: asset, asset_type: network_device }
+    when:
+      - neq: [$src, $dev]
+      - asset_type: { asset: $dev, type: network_device }
+      - reaches: { from: $src, to: $dev, port: $dev.port, protocol: $dev.protocol }
+    requires:
+      - foothold($src, none)
+      - knows($dev)
+    adds:
+      - foothold($dev, admin)
+    probability:
+      base: { kind: beta, alpha: 2.5, beta: 7.5 }
+      capability_scale: true
+      modifiers:
+        - when: { config: [$dev, host.patch_currency, lagging] }
+          factor: 1.80
+        - when: { config: [$dev, host.patch_currency, current] }
+          factor: 0.75
+        - when: { config: [$dev, auth.default_credentials, true] }
+          factor: 2.00
+        - when: { config: [$dev, vuln.remote_code_execution, known_exploited] }
+          factor: 2.60
+        - when: { config: [$dev, vuln.remote_code_execution, known] }
+          factor: 2.00
+        - when: { config: [$dev, vuln.remote_code_execution, suspected] }
+          factor: 1.30
+        - when: { config: [$dev, vuln.remote_code_execution, none] }
+          factor: 0.60
+
+  - id: R10-unknown
+    name: "서비스를 모르는(L0) 호스트의 노출면 침해"
+    category: transition
+    attack_techniques: [T1190, T1210]
+    vars:
+      src: { type: asset }
+      host: { type: asset, asset_type: host }
+    when:
+      - neq: [$src, $host]
+      - asset_type: { asset: $host, type: host }
+      # 서비스 목록이 불완전할 때만: 하나도 안 적었고 complete라고 하지도 않았거나, partial이라고 적었을 때
+      - any:
+          - all:
+              - not: { relation: { type: runs, from: $host } }
+              - not: { config: [$host, host.service_inventory, complete] }
+          - config: [$host, host.service_inventory, partial]
+      - reaches: { from: $src, to: $host }
+    requires:
+      - foothold($src, none)
+      - knows($host)
+    adds:
+      - foothold($host, user)
+    probability:
+      # 무엇이 열려 있는지 모르므로 R10보다 낮은 사전값 (서비스를 적으면 R10으로 바뀐다)
+      base: { kind: beta, alpha: 1.5, beta: 8.5 }
+      capability_scale: true
+      modifiers:
+        - when: { config: [$host, host.patch_currency, lagging] }
+          factor: 1.80
+        - when: { config: [$host, host.patch_currency, current] }
+          factor: 0.75
+        - when: { config: [$host, vuln.remote_code_execution, known_exploited] }
+          factor: 2.60
+        - when: { config: [$host, vuln.remote_code_execution, known] }
+          factor: 2.00
+        - when: { config: [$host, vuln.remote_code_execution, suspected] }
+          factor: 1.30
+        - when: { config: [$host, vuln.remote_code_execution, none] }
+          factor: 0.60
+        - when: { config: [$host, host.exploit_protection, true] }
+          factor: 0.70
+        - when: { config: [$host, network.intrusion_prevention, true] }
+          factor: 0.75
+
+  - id: R17
+    name: "공유 로컬 관리자 자격증명으로 이동"
+    category: transition
+    attack_techniques: [T1550, T1021]
+    vars:
+      a: { type: asset, asset_type: host }
+      b: { type: asset, asset_type: host }
+    when:
+      - neq: [$a, $b]
+      - config: [$a, host.local_admin_shared, true]
+      - reaches: { from: $a, to: $b }
+      - config: [$b, host.local_admin_shared, true]
+    requires:
+      - foothold($a, admin)
+      - knows($b)
+    adds:
+      - foothold($b, admin)
+    probability:
+      base: { kind: beta, alpha: 8.0, beta: 2.0 }
+      capability_scale: false
+      modifiers:
+        - when: { config: [$a, host.credential_protection, true] }
+          factor: 0.50
+
+  - id: R18
+    name: "호스팅 서버(하이퍼바이저·노드) 장악 → 게스트 제어"
+    category: transition
+    attack_techniques: [T1059, T1078]
+    vars:
+      holder: { type: asset, asset_type: host }
+      guest: { type: asset, asset_type: host }
+    when:
+      - relation: { type: hosts, from: $holder, to: $guest }
+      - asset_type: { asset: $guest, type: host }
+    requires:
+      - foothold($holder, admin)
+    adds:
+      - foothold($guest, admin)
+    probability:
+      base: { kind: beta, alpha: 9.0, beta: 1.0 }
+      capability_scale: false
+
+  - id: R19
+    name: "컨테이너 탈출 → 호스팅 노드"
+    category: privilege_escalation
+    attack_techniques: [T1611]
+    vars:
+      holder: { type: asset, asset_type: host }
+      guest: { type: asset, asset_type: host }
+    when:
+      - relation: { type: hosts, from: $holder, to: $guest }
+      - any:
+          - config: [$guest, container.privileged, true]
+          - config: [$guest, container.host_mounts, true]
+          - config: [$guest, container.pod_security_level, privileged]
+    requires:
+      - foothold($guest, admin)
+    adds:
+      - foothold($holder, admin)
+    probability:
+      base: { kind: beta, alpha: 7.0, beta: 3.0 }
+      capability_scale: true

@@ -76,7 +76,7 @@ techniques:
   # ---------------- 초기 침투
   T1078: { role: transition, status: covered, ir: [relation:authenticates_to, relation:grants, config:account.dormant, config:auth.mfa], how: 유효한 계정으로 로그인 }
   T1133: { role: transition, status: covered, ir: [relation:reaches, relation:authenticates_to, config:auth.mfa, field:asset.role], how: 외부에서 닿는 원격 접속 서비스(VPN 등) }
-  T1190: { role: transition, status: covered, ir: [relation:reaches, field:asset.service+network_device.version, config:app.secure_development, config:host.patch_currency], how: 외부에서 닿는 서비스의 취약점 }
+  T1190: { role: transition, status: covered, ir: [relation:reaches, field:asset.service+network_device.version, config:app.secure_development, config:host.patch_currency, config:vuln.remote_code_execution], how: 외부에서 닿는 서비스의 취약점 }
   T1189: { role: transition, status: covered, ir: [relation:reaches, config:network.web_filtering, config:host.exploit_protection, config:org.user_training], how: 사용자 단말의 웹 접속 }
   T1566: { role: transition, status: covered, ir: [config:org.user_training, config:network.web_filtering, relation:session, field:asset.role], how: 사용자 단말·메일 서비스 + 사용자 교육 }
   T1195: { role: transition, status: partial, ir: [relation:manages, relation:depends_on, relation:trusts, field:asset.software.version], how: 공급자·배포 경로, limit: 외부 공급자 내부의 상태는 표현 대상 밖. 공급 경로(관리·의존 관계)까지만 }
@@ -87,7 +87,7 @@ techniques:
   T1669: { role: transition, status: covered, ir: [field:group.kind, relation:reaches, field:attacker_profile.start], how: 무선 구간(group kind wireless)과 그 구간의 도달 규칙 }
 
   # ---------------- 권한 상승
-  T1068: { role: transition, status: covered, ir: [config:host.patch_currency, field:asset.host.os, config:host.exploit_protection], how: 호스트 취약점 }
+  T1068: { role: transition, status: covered, ir: [config:host.patch_currency, field:asset.host.os, config:host.exploit_protection, config:vuln.privilege_escalation], how: 호스트 취약점 }
   T1548: { role: transition, status: covered, ir: [config:host.elevation_prompt], how: 권한 상승 확인 절차 }
   T1134: { role: transition, status: covered, ir: [relation:session, relation:runs, config:host.privileged_process_protection], how: 같은 호스트의 다른 주체 세션·프로세스 }
   T1055: { role: transition, status: covered, ir: [relation:runs, config:host.privileged_process_protection, config:host.behavior_prevention], how: 다른 계정으로 도는 프로세스 }
@@ -124,7 +124,7 @@ techniques:
   T1021: { role: transition, status: covered, ir: [relation:reaches, relation:authenticates_to, config:auth.methods], how: 원격 접속 서비스 + 로그인 가능 }
   T1072: { role: transition, status: covered, ir: [relation:manages, relation:has_permission], how: 배포 도구 → 관리 대상 (R11) }
   T1080: { role: transition, status: partial, ir: [relation:has_permission, relation:contains, relation:authenticates_to], how: 공유 저장소 쓰기 권한 + 다른 사용자 접근, limit: 공유 콘텐츠를 실제로 누가 여는지는 로그인 가능 관계로만 근사 }
-  T1210: { role: transition, status: covered, ir: [relation:reaches, field:asset.service+network_device.version, config:host.patch_currency], how: 내부 서비스 취약점 }
+  T1210: { role: transition, status: covered, ir: [relation:reaches, field:asset.service+network_device.version, config:host.patch_currency, config:vuln.remote_code_execution], how: 내부 서비스 취약점 }
   T1534: { role: transition, status: covered, ir: [relation:session, config:org.user_training], how: 메일·협업 서비스 세션 + 사용자 교육 }
   T1550: { role: transition, status: covered, ir: [relation:grants, config:auth.methods], how: 해시·티켓·토큰(credential) → 주체 }
   T1563: { role: transition, status: covered, ir: [relation:session], how: 다른 주체의 원격 세션 }

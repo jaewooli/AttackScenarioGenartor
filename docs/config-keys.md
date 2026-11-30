@@ -3,7 +3,7 @@
 > 생성된 문서다. 직접 고치지 말고 `src/scengen/ir/vocab.py`를 고친 뒤
 > `.venv/bin/scengen vocab --markdown > docs/config-keys.md`로 다시 만든다.
 
-키 65개. 붙일 수 있는 곳: 자산 타입, `group`(그룹), `context`(`context.defaults`, 조직 전체 기본값).
+키 69개. 붙일 수 있는 곳: 자산 타입, `group`(그룹), `context`(`context.defaults`, 조직 전체 기본값).
 
 YAML 주의: 따옴표 없는 `on`/`off`/`yes`/`no`는 참/거짓으로 읽힌다. 그래서 허용값에 이 단어들을 쓰지 않는다.
 
@@ -30,6 +30,9 @@ YAML 주의: 따옴표 없는 `on`/`off`/`yes`/`no`는 참/거짓으로 읽힌�
 | `host.firewall` | disabled / partial / enabled | host, group, context | 호스트 방화벽 |
 | `host.endpoint_protection` | true / false | host, group, context | 백신/악성코드 방지 동작 |
 | `host.behavior_prevention` | true / false | host, group, context | 행위 기반 차단 동작 |
+| `vuln.remote_code_execution` | none / suspected / known / known_exploited | service, host, network_device, group, context | 원격 코드 실행 취약점 (none = 점검했고 없음, suspected = 버전으로 추정, known = 확인됨, known_exploited = 실제 악용 사례 있음). 취약점 식별자는 evidence에 |
+| `vuln.privilege_escalation` | none / suspected / known / known_exploited | host, group, context | 로컬 권한 상승 취약점 (값 의미는 vuln.remote_code_execution과 같음) |
+| `host.service_inventory` | complete / partial / unknown | host, group, context | 적힌 서비스(runs) 목록이 얼마나 완전한가. complete = 적힌 것 말고는 노출 서비스 없음, partial = 더 있을 수 있음, unknown(기본) = 서비스를 하나도 안 적었으면 모름으로 봄 |
 | `host.patch_currency` | current / lagging / unsupported | host, service, network_device, group, context | 패치 수준 |
 | `host.local_admin_shared` | true / false | host, group, context | 여러 호스트가 같은 로컬 관리자 자격증명 공유 |
 | `host.os_hardening` | none / partial / baseline | host, group, context | 운영체제 보안 기준 적용 수준 |
@@ -57,6 +60,7 @@ YAML 주의: 따옴표 없는 `on`/`off`/`yes`/`no`는 참/거짓으로 읽힌�
 | `network.tls_inspection` | true / false | group, network_device, context | 암호화 트래픽 검사 |
 | `network.web_filtering` | true / false | group, network_device, context | 웹 콘텐츠 필터링 |
 | `network.dlp` | true / false | group, network_device, context | 데이터 유출 방지 (외부 전송 통제) |
+| `network.intra_segment_reach` | true / false | group, context | 같은 망 구간(subnet, vlan, dmz 등) 안의 자산끼리 서로 도달 가능 (구간 내부 규칙을 모를 때의 가정. 확신도는 값의 confidence) |
 | `network.trusted_dns` | true / false | host, group, context | 신뢰된 DNS 서버만 사용 |
 | `network.port_access_control` | true / false | group, network_device, context | 포트 단위 접속 통제 (장비 인증 후 연결) |
 | `network.application_filtering` | true / false | service, group, network_device, context | 애플리케이션 계층 필터링 (웹 방화벽 등) |

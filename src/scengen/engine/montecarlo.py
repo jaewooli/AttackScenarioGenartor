@@ -63,7 +63,7 @@ def _rng(seed: int, *parts: str) -> np.random.Generator:
 
 
 def _step_key(s: DerivationStep) -> str:
-    return f"{s.rule_id}|{s.conclusion}|{','.join(map(str, s.premises))}"
+    return f"{s.rule_id}|{s.conclusion}|{','.join(map(str, s.premises))}|{s.note}"
 
 
 class _Sampler:
@@ -94,7 +94,13 @@ class _Sampler:
         """단계 성공 여부, 모양 (outer × inner,) — 바깥 o의 안 표본은 [o*inner, (o+1)*inner)."""
         n, k = self.cfg.outer, self.cfg.inner
         if s.factor is not None and s.rule_id in self.betas:
-            p_outer = np.minimum(PROB_MAX, self.theta(s.rule_id) * s.factor)
+            p_outer = self.theta(s.rule_id) * s.factor
+            for ev_items, mf in s.cond_factors:
+                hit = np.ones(n, dtype=bool)
+                for key, conf in ev_items:
+                    hit = hit & self.evidence(key, conf)
+                p_outer = p_outer * np.where(hit, mf, 1.0)
+            p_outer = np.minimum(PROB_MAX, p_outer)
             for key, conf in s.evidence:
                 p_outer = p_outer * self.evidence(key, conf)
         elif s.factor is not None:
@@ -141,7 +147,7 @@ def _cond(node: CondNode, val: dict[Fact, np.ndarray], sampler: _Sampler) -> np.
     if node.op == "fact":
         out = val.get(node.fact, np.zeros(m, dtype=bool))  # type: ignore[arg-type]
         if node.factor < 1.0:
-            ev = sampler.evidence(f"goal:{node.label}:{node.fact}", node.factor)
+            ev = sampler.evidence(node.evidence_key or f"goal:{node.label}:{node.fact}", node.factor)
             out = out & np.repeat(ev, sampler.cfg.inner)
         return out
     if node.op == "all":

@@ -46,6 +46,8 @@ groups:
       network.trusted_dns: true
       network.port_access_control: true
       transport.signing: required
+      # 사내망 내부 규칙은 모름 → 같은 망 안은 서로 닿는다고 가정 (11-30 표현력 실험 N13)
+      network.intra_segment_reach: { value: true, source: assumed, confidence: 0.9 }
   - id: dom-corp
     kind: directory_domain
     fqdn: corp.example
@@ -131,6 +133,7 @@ assets:
       access.anonymous: true
       transport.encryption: required
       host.application_isolation: true
+      vuln.remote_code_execution: { value: suspected, source: inferred, confidence: 0.6, evidence: "버전 추정 (version 분포)" }
   - id: db-01
     type: host
     role: db_server
@@ -138,6 +141,8 @@ assets:
     config:
       host.os_hardening: baseline
       logging.audit: full
+      host.service_inventory: complete
+      vuln.privilege_escalation: none
   - id: svc-db
     type: service
     kind: network_service

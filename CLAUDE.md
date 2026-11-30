@@ -63,6 +63,7 @@
 | `docs/attacker-state.md` | 공격자 상태 모델 (WBS 2.1) |
 | `docs/rule-dsl.md` | 규칙 DSL 형식, 평가기 실행 의미, 목표 DAG, 몬테카를로 (WBS 2.2, 3.1, 3.3, 3.4) |
 | `docs/ir-field-audit.md` | IR 필드 감사 (엔진이 읽는가 × 입력에서 얻는가) |
+| `docs/expressiveness-audit.md` | 인프라 표현력 실험: 세부 하나를 바꾼 IR 변형이 결과를 기대 방향으로 바꾸는지 (`tests/probes.py`) |
 | `docs/mitigation-coverage.md` | ATT&CK 완화책 대조표 (**생성 문서**, 원본: `src/scengen/ir/mitigation_map.yaml`) |
 | `docs/config-keys.md` | 설정 키 사전 (**생성 문서**, 원본: `src/scengen/ir/vocab.py`) |
 | `docs/crosswalk/` | 참조 문서 대조표 (**생성 문서**, `README.md`만 손으로 씀). 원본: `src/scengen/ir/technique_map.yaml`, `crosswalk_d3fend.yaml`, `crosswalk/*.yaml` |
@@ -75,6 +76,7 @@
 개발 명령: `.venv/bin/scengen validate <파일>`, `.venv/bin/scengen rules`, `.venv/bin/scengen analyze <파일> [--paths] [--dag] [--engine thin] [--samples N --inner K --seed S]`, `.venv/bin/pytest`
 - 규칙을 바꾸면 `scengen rules`와 `tests/test_rule_eval.py`(core 규칙 사실 집합 = 얇은 엔진)가 통과해야 한다.
 - 평가기를 바꾸면 `tests/test_dag.py`(semi-naive = 기준 구현, DAG 위상 순서, 규모 회귀)가 통과해야 한다.
+- 규칙·IR 어휘·도달성을 바꾸면 `tests/test_expressiveness.py`(세부 변형 56개가 모두 결과에 반영)가 통과해야 한다. 새 세부를 지원하면 `tests/probes.py`에 변형을 추가한다.
 - 확률 계산을 바꾸면 `tests/test_montecarlo.py`(공유 전제·공유 근거·순환 우회, 단계 분해 = 점 추정, 시드 재현)가 통과해야 한다.
 스펙을 바꾸면 JSON Schema와 검증기, 샘플을 함께 맞추고 테스트를 돌린다.
 - 스키마 필드를 추가·삭제하면 `docs/ir-field-audit.md` 표에 판정을 적어야 테스트가 통과한다.
