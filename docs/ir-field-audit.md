@@ -132,8 +132,9 @@
 | `impact_goal.impact` | S | 사람 / `criticality`·`categories`에서 | 핵심·사전분포 필수 |
 | `impact_goal.cia` | S (조직 우선순위와 곱함) | `harm`에서 유도 가능 | 메타 (중복 가능성, P3에서 재검토) |
 | `impact_goal.description` | — | 사람 | 메타 |
-| `attacker_profile.start` | V (시작 상태) | 사람 / 자동 후보 | 핵심 |
+| `attacker_profile.start` | V (시작 상태. `group:` 참조는 그 망에 붙은 가상 공격자 단말) | 사람 / 자동 후보 | 핵심 |
 | `attacker_profile.initial_privilege` | V | 사람 | 핵심 |
+| `attacker_profile.initial_state` | V (프로필별 시작 상태: 확보한 신원·자격증명. 11-30 추가) | 사람 / 침해 사고 정보 | 핵심 |
 | `attacker_profile.knowledge` | V | 기본값(둘 다) | 핵심 |
 | `attacker_profile.egress` | V | 기본값(둘 다) | 핵심 |
 | `attacker_profile.capability` | S (단계 성공 확률: `low/medium/high/advanced` 계수) | 사람 | 핵심 |

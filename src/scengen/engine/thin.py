@@ -11,7 +11,7 @@ from collections import defaultdict
 from typing import Any
 
 from ..ir.validate import profile_variants
-from .common import best_footholds, foothold_fact_for, initial_facts, resolve_profiles
+from .common import best_footholds, foothold_fact_for, graph_for_profile, initial_facts, resolve_profiles
 from .dag import evaluate_goals
 from .graph import InfraGraph, is_group_ref, strip_group_prefix
 from .model import (
@@ -465,12 +465,12 @@ def run_variant(
     )
 
 
-def analyze_doc(doc: dict[str, Any]) -> list[VariantResult]:
+def analyze_doc(doc: dict[str, Any], notes: list[str] | None = None) -> list[VariantResult]:
     """IR 문서의 모든 공격자 프로필 × 분석 변형을 실행한다."""
-    graph = InfraGraph(doc)
-    profiles = resolve_profiles(graph)
+    base = InfraGraph(doc)
     results: list[VariantResult] = []
-    for prof in profiles:
+    for prof in resolve_profiles(base, notes):
+        graph = graph_for_profile(doc, prof, base)
         for var in profile_variants(prof):
             results.append(run_variant(graph, prof, var["knowledge"], var["egress"]))
     return results

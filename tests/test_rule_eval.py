@@ -55,13 +55,13 @@ def test_extended_rules_are_superset_and_well_typed(sample, all_rules):
     for t, d in zip(analyze_doc(doc), analyze_doc_rules(doc, all_rules)):
         assert t.facts <= d.facts
         for f in d.facts:
-            if f.kind == "foothold":
+            if f.kind == "foothold" and not f.args[0].startswith("attacker@"):  # attacker@는 group: 시작점의 가상 단말
                 # 거점은 신원(identity)·데이터에 생기지 않는다
                 assert graph.assets[f.args[0]].get("type") not in ("identity", "data"), f
-        # 규칙이 만든 유도 단계의 확률은 (0, 1) 구간 (시작 상태 INIT·KNOWN_STATE는 제외)
+        # 규칙이 만든 유도 단계의 확률은 (0, 1) 구간 (시작 상태 INIT·KNOWN_STATE·INITIAL_STATE는 제외)
         for steps in d.derivations.values():
             for s in steps:
-                if s.rule_id not in ("INIT", "INIT_SESSION", "KNOWN_STATE"):
+                if s.rule_id not in ("INIT", "INIT_SESSION", "KNOWN_STATE", "INITIAL_STATE"):
                     assert 0.0 < s.prob < 1.0, s
 
 

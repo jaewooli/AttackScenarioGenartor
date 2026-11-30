@@ -30,7 +30,7 @@ def test_auto_goals_on_shop_hybrid_without_explicit_goals():
 
 
 def test_auto_domain_takeover_goals_on_goad():
-    """데이터·업무 서비스가 없는 GOAD에서도 도메인 장악 목표가 생기고, 내부자 변형에서 달성된다."""
+    """데이터·업무 서비스가 없는 GOAD에서도 도메인 장악 목표가 생기고, 랩 네트워크 공격자 변형에서 달성된다."""
     from scengen.engine import analyze_doc_rules
 
     doc = load_ir(SAMPLES / "goad-infra.ir.yaml")
@@ -41,7 +41,10 @@ def test_auto_domain_takeover_goals_on_goad():
     assert g["condition"] == {"controls": "group:dom-sevenkingdoms"}
     assert g["impact"] == {"level": "critical", "source": "assumed"}
 
-    inf = next(v for v in analyze_doc_rules(doc) if v.knowledge == "informed" and v.egress == "assumed_open")
+    inf = next(
+        v for v in analyze_doc_rules(doc)
+        if v.profile_id == "lab-unauth" and v.knowledge == "informed" and v.egress == "assumed_open"
+    )
     outcome = {o.goal_id: o for o in inf.goals}
     assert outcome["auto-takeover-dom-sevenkingdoms"].achieved
     assert outcome["auto-takeover-dom-sevenkingdoms"].prob > 0

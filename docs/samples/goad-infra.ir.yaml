@@ -212,4 +212,30 @@ relations:
   - { type: member_of, from: u-daenerys, to: g-dragonsfriends }
   - { type: member_of, from: g-smallcouncil, to: g-spys }
 
-attacker_profiles: []   # 이 샘플은 인프라만 정의. 공격자 시작점과 목표는 별도 파일로 분리 예정
+# ---------- 공격자 프로필 (분석 조건) ----------
+# GOAD는 공격자 단말을 랩 네트워크에 붙여서 시작하는 실습 환경이다. 인프라 구성 외의 정보는 넣지 않는다:
+# 침해 가정 계정은 "특별한 권한이 없는 일반 사용자"라는 기준으로 도메인마다 하나씩 고른 것이고,
+# GOAD 공략 문서의 경로·취약 계정과는 무관하다 (비밀번호·취약 설정은 이 파일에 없다).
+attacker_profiles:
+  - id: lab-unauth
+    description: "랩 네트워크(net-lab)에 붙은 공격자 단말. 도메인 자격증명 없음"
+    start: ["group:net-lab"]
+    capability: medium
+  - id: breach-sevenkingdoms-user
+    description: "침해 가정: sevenkingdoms 일반 사용자 계정 1개를 확보한 채 랩 네트워크에서 시작"
+    start: ["group:net-lab"]
+    capability: medium
+    initial_state:
+      - { fact: { acts_as: u-pycelle }, source: assumed, evidence: "침해 가정 (계정 선택은 임의)" }
+  - id: breach-north-user
+    description: "침해 가정: north 일반 사용자 계정 1개를 확보한 채 랩 네트워크에서 시작"
+    start: ["group:net-lab"]
+    capability: medium
+    initial_state:
+      - { fact: { acts_as: u-hodor }, source: assumed, evidence: "침해 가정 (계정 선택은 임의)" }
+  - id: breach-essos-user
+    description: "침해 가정: essos 일반 사용자 계정 1개를 확보한 채 랩 네트워크에서 시작"
+    start: ["group:net-lab"]
+    capability: medium
+    initial_state:
+      - { fact: { acts_as: u-missandei }, source: assumed, evidence: "침해 가정 (계정 선택은 임의)" }

@@ -457,8 +457,12 @@ attacker_profiles:
   - id: insider
     start: [ws-01]
     initial_privilege: user
+  - id: breach-user
+    start: ["group:office"]   # 망 구간 참조 = 그 망에 붙은 공격자 단말 (자격증명 없음)
+    initial_state:            # 이 프로필만의 시작 상태. 형식은 context.known_state와 같다
+      - { fact: { acts_as: u-staff }, source: assumed }
 ```
-생략 시 `external:internet`에서 시작하는 medium 수준 공격자. 자동 후보(인터넷 노출 자산, 내부 사용자 단말, 외부 연결)도 제안한다.
+생략하면 시작점 후보(외부 노드, 사용자 단말, 둘 다 없으면 망 구간)마다 **별도 프로필**을 자동으로 만든다. 도메인 컨트롤러·서버는 자동 시작점으로 고르지 않는다. 규칙과 안내 문구는 `docs/attacker-state.md` 4.1.
 
 **분석 변형**: `knowledge`(informed / uninformed)와 `egress`(assumed_open / from_ir)는 생략하면 두 값 모두 분석한다 (기본 4개 변형). 공격자 상태 모델과 변형의 의미는 `docs/attacker-state.md`.
 

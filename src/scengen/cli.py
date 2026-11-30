@@ -115,16 +115,19 @@ def _cmd_analyze(args: argparse.Namespace) -> int:
             print(f"{args.file}: {err}", file=sys.stderr)
         return 1
 
+    notes: list[str] = []
     if args.engine == "thin":
-        variants = analyze_doc(doc)
+        variants = analyze_doc(doc, notes)
     else:
         from .engine.rule_eval import RuleEvalError
 
         try:
-            variants = analyze_doc_rules(doc)
+            variants = analyze_doc_rules(doc, notes=notes)
         except RuleEvalError as e:
             print(f"rules/: {e}", file=sys.stderr)
             return 1
+    for note in notes:
+        print(f"[참고] {note}")
     for v in variants:
         print(f"=== [{v.profile_id}] knowledge={v.knowledge}, egress={v.egress} (사실 {len(v.facts)}개) ===")
         if args.dag and v.dag is not None:

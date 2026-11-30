@@ -103,14 +103,16 @@ def test_deny_overrides_allow_and_encrypted_requires_key():
     assert Fact.data_access("d1", "read") not in res.facts
 
 
-def test_goad_auto_profile_and_dc_controls():
-    """attacker_profiles와 external이 없는 GOAD 샘플에서도 자동 내부자 후보로 분석이 동작해야 한다."""
+def test_goad_lab_profile_and_dc_controls():
+    """GOAD 샘플의 랩 네트워크 프로필(group:net-lab 시작)로 분석이 동작하고, DC에서 시작하지 않는다."""
     doc = load_ir(SAMPLES / "goad-infra.ir.yaml")
     results = analyze_doc(doc)
-    assert len(results) == 4
-    inf = next(r for r in results if r.knowledge == "informed" and r.egress == "assumed_open")
-    assert inf.profile_id == "insider-auto"
-    assert len(inf.facts) > 0
+    assert {r.profile_id for r in results} == {
+        "lab-unauth", "breach-sevenkingdoms-user", "breach-north-user", "breach-essos-user"
+    }
+    inf = next(r for r in results if r.profile_id == "lab-unauth" and r.knowledge == "informed")
+    init = [f for f, steps in inf.derivations.items() if any(s.rule_id == "INIT" for s in steps)]
+    assert init == [Fact.foothold("attacker@net-lab", "none")]
     # net-lab 내 R10 + R10b로 DC(dc01) admin 거점을 얻으면 R8이 도메인(dom-sevenkingdoms)을 장악해야 함
     assert Fact.controls("dom-sevenkingdoms") in inf.facts
 

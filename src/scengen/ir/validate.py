@@ -236,6 +236,8 @@ def _check_goals_and_profiles(idx: _Index, doc: dict, issues: list[Issue]) -> No
     for i, p in enumerate(doc.get("attacker_profiles") or []):
         for j, ref in enumerate(p["start"]):
             _check_ref(idx, ref, f"$.attacker_profiles[{i}].start[{j}]", issues)
+        for j, st in enumerate(p.get("initial_state") or []):
+            _walk_condition(st["fact"], f"$.attacker_profiles[{i}].initial_state[{j}].fact", idx, issues)
 
     ctx = doc.get("context") or {}
     for i, ks in enumerate(ctx.get("known_state") or []):

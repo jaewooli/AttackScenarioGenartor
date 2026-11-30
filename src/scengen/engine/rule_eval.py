@@ -25,7 +25,7 @@ from typing import Any, Iterator
 
 from ..ir.validate import profile_variants
 from ..rules.loader import RULES_DIR, WHEN_CLAUSES, load_rules
-from .common import initial_facts, resolve_profiles
+from .common import graph_for_profile, initial_facts, resolve_profiles
 from .dag import evaluate_goals
 from .graph import InfraGraph, is_group_ref, strip_group_prefix
 from .model import CAPABILITY_FACTOR, PRIVILEGE_ORDER, DerivationStep, Fact, VariantResult, obj_confidence, priv_at_least, unwrap_attr
@@ -757,17 +757,20 @@ def run_variant_rules(
     return _result(graph, profile, knowledge, egress, facts, derivs)
 
 
-def analyze_doc_rules(doc: dict[str, Any], rules: list[CompiledRule] | None = None) -> list[VariantResult]:
+def analyze_doc_rules(
+    doc: dict[str, Any], rules: list[CompiledRule] | None = None, notes: list[str] | None = None
+) -> list[VariantResult]:
     """IR 문서의 모든 공격자 프로필 × 분석 변형을 DSL 규칙으로 실행한다.
 
     egress 가정은 목표 판정에만 쓰이므로 고정점은 (프로필, knowledge)마다 한 번만 계산하고 공유한다.
-    변형마다 사실 집합·유도 사전은 얕은 복사본을 받는다.
+    변형마다 사실 집합·유도 사전은 얕은 복사본을 받는다. notes에는 자동 시작점 가정이 덧붙는다.
     """
-    graph = InfraGraph(doc)
+    base = InfraGraph(doc)
     if rules is None:
         rules = load_ruleset()
     out: list[VariantResult] = []
-    for prof in resolve_profiles(graph):
+    for prof in resolve_profiles(base, notes):
+        graph = graph_for_profile(doc, prof, base)
         cache: dict[str, tuple[set[Fact], dict[Fact, list[DerivationStep]]]] = {}
         for var in profile_variants(prof):
             kn = var["knowledge"]

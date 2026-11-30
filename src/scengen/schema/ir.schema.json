@@ -1049,25 +1049,7 @@
         "known_state": {
           "type": "array",
           "items": {
-            "type": "object",
-            "required": [
-              "fact"
-            ],
-            "additionalProperties": false,
-            "properties": {
-              "fact": {
-                "$ref": "#/$defs/condition_leaf"
-              },
-              "probability": {
-                "$ref": "#/$defs/confidence"
-              },
-              "source": {
-                "$ref": "#/$defs/source"
-              },
-              "evidence": {
-                "$ref": "#/$defs/evidence"
-              }
-            }
+            "$ref": "#/$defs/state_item"
           }
         },
         "defaults": {
@@ -1268,7 +1250,8 @@
           "minItems": 1,
           "items": {
             "$ref": "#/$defs/ref"
-          }
+          },
+          "description": "시작 자산 id. group:<망 구간>이면 그 망에 붙은 공격자 단말(자격증명 없음)을 가정한다"
         },
         "capability": {
           "enum": [
@@ -1286,6 +1269,13 @@
             "admin",
             "system"
           ]
+        },
+        "initial_state": {
+          "description": "이 프로필만의 시작 상태 (예: 확보한 도메인 계정). 형식은 context.known_state와 같다",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/state_item"
+          }
         },
         "knowledge": {
           "description": "인프라 구조 지식 가정. 목록이면 각 값마다 분석 (attacker-state.md 6.1)",
@@ -1332,6 +1322,28 @@
           ]
         }
       }
+    },
+    "state_item": {
+      "type": "object",
+      "required": [
+        "fact"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "fact": {
+          "$ref": "#/$defs/condition_leaf"
+        },
+        "probability": {
+          "$ref": "#/$defs/confidence"
+        },
+        "source": {
+          "$ref": "#/$defs/source"
+        },
+        "evidence": {
+          "$ref": "#/$defs/evidence"
+        }
+      },
+      "description": "이미 성립한 공격자 상태 1건 (context.known_state, attacker_profile.initial_state)"
     }
   }
 }

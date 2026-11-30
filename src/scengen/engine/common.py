@@ -8,7 +8,7 @@ from __future__ import annotations
 from collections import defaultdict
 from typing import Any
 
-from .graph import InfraGraph, strip_group_prefix
+from .graph import InfraGraph, is_group_ref, strip_group_prefix
 from .model import PRIVILEGE_ORDER, DerivationStep, Fact, obj_confidence, priv_at_least
 
 def best_footholds(facts: set[Fact]) -> dict[str, str]:
@@ -33,12 +33,63 @@ def foothold_fact_for(facts: set[Fact], asset: str, min_level: str) -> Fact | No
     return Fact.foothold(asset, best_lvl) if best_lvl else None
 
 
+ATTACKER_NODE_PREFIX = "attacker@"
+
+# 자동 시작점 후보 (docs/attacker-state.md 4.1)
+USER_ENDPOINT_ROLES = ("workstation", "jump_host", "mobile_device")
+SEGMENT_KINDS = ("subnet", "vlan", "network_segment", "dmz", "wireless", "vpc", "vcn")
+MAX_AUTO_PER_CATEGORY = 10
+
+
+def attacker_node_id(group_ref: str) -> str:
+    """`start`의 group:<망 구간> 참조가 가리키는 가상 공격자 단말 id."""
+    return ATTACKER_NODE_PREFIX + strip_group_prefix(group_ref)
+
+
+def graph_for_profile(doc: dict[str, Any], profile: dict[str, Any], base: InfraGraph) -> InfraGraph:
+    """프로필의 `start`에 group: 참조가 있으면 그 망에 가상 공격자 단말(external, 자격증명 없음)을 붙인 그래프.
+
+    단말은 그 그룹에 속하므로 그룹 단위 도달성(reaches)을 그대로 받는다. 외부 반출 목적지도 된다
+    (공격자 자신의 단말로 빼내는 경우). 다른 프로필에 영향을 주지 않도록 프로필마다 따로 만든다.
+    """
+    refs = [r for r in profile.get("start") or [] if is_group_ref(r)]
+    if not refs:
+        return base
+    extra = [
+        {
+            "id": attacker_node_id(r),
+            "type": "external",
+            "trust_level": "untrusted",
+            "groups": [strip_group_prefix(r)],
+            "name": f"가정: {strip_group_prefix(r)}에 붙은 공격자 단말",
+            "source": "assumed",
+        }
+        for r in dict.fromkeys(refs)
+        if attacker_node_id(r) not in base.assets
+    ]
+    return InfraGraph({**doc, "assets": list(doc.get("assets") or []) + extra})
+
+
+def _state_fact(key: str, value: Any) -> Fact | None:
+    """known_state / initial_state의 사실 1건."""
+    if key == "exfiltrated":
+        return Fact.data_access(str(value), "read")
+    if key == "acts_as":
+        return Fact.acts_as(str(value))
+    if key == "has_credential":
+        return Fact.has_credential(str(value))
+    if key == "controls":
+        return Fact.controls(strip_group_prefix(str(value)))
+    return None
+
+
 def initial_facts(graph: InfraGraph, profile: dict[str, Any], knowledge: str) -> tuple[set[Fact], dict[Fact, list[DerivationStep]]]:
     facts: set[Fact] = set()
     derivs: dict[Fact, list[DerivationStep]] = defaultdict(list)
 
     init_priv = profile.get("initial_privilege", "none")
-    for start_id in profile.get("start") or []:
+    for ref in profile.get("start") or []:
+        start_id = attacker_node_id(ref) if is_group_ref(ref) else ref
         asset = graph.assets.get(start_id)
         if not asset:
             continue
@@ -63,23 +114,16 @@ def initial_facts(graph: InfraGraph, profile: dict[str, Any], knowledge: str) ->
                             DerivationStep("INIT_SESSION", af, (f,), obj_confidence(r), f"{start_id} 초기 세션")
                         )
 
-    # context.known_state 반영
-    for item in graph.context.get("known_state") or []:
+    # 조직 전체 상태(context.known_state)와 프로필별 시작 상태(attacker_profile.initial_state)
+    items = [("KNOWN_STATE", it) for it in graph.context.get("known_state") or []]
+    items += [("INITIAL_STATE", it) for it in profile.get("initial_state") or []]
+    for rule_id, item in items:
         prob = float(item.get("probability", 1.0))
-        fact_dict = item.get("fact") or {}
-        for k, v in fact_dict.items():
-            f: Fact | None = None
-            if k == "exfiltrated":
-                f = Fact.data_access(str(v), "read")
-            elif k == "acts_as":
-                f = Fact.acts_as(str(v))
-            elif k == "has_credential":
-                f = Fact.has_credential(str(v))
-            elif k == "controls":
-                f = Fact.controls(strip_group_prefix(str(v)))
+        for k, v in (item.get("fact") or {}).items():
+            f = _state_fact(k, v)
             if f:
                 facts.add(f)
-                derivs[f].append(DerivationStep("KNOWN_STATE", f, (), prob, item.get("evidence", "known_state")))
+                derivs[f].append(DerivationStep(rule_id, f, (), prob, item.get("evidence", rule_id.lower())))
 
     return facts, derivs
 
@@ -112,25 +156,56 @@ def egress_prob(graph: InfraGraph, facts: set[Fact], data_id: str, egress: str) 
     return (best_p > 0.0), best_p
 
 
-def resolve_profiles(graph: InfraGraph) -> list[dict[str, Any]]:
-    """IR의 attacker_profiles, 없으면 자동 후보(외부 노드 또는 내부 단말)를 돌려준다."""
+def resolve_profiles(graph: InfraGraph, notes: list[str] | None = None) -> list[dict[str, Any]]:
+    """IR의 attacker_profiles. 없으면 시작점 후보마다 별도 프로필을 만든다 (docs/attacker-state.md 4.1).
+
+    후보 (모두 만들고, 범주마다 최대 MAX_AUTO_PER_CATEGORY개):
+    1. 외부 노드마다 `auto-ext-<id>` (권한 none)
+    2. 사용자 단말(workstation, jump_host, mobile_device)마다 `auto-insider-<id>` (피싱·내부자, user)
+    3. 1·2가 모두 없으면 호스트가 있는 망 구간마다 `auto-adjacent-<그룹>` (그 망에 붙은 자격증명 없는 단말)
+    도메인 컨트롤러·서버는 시작점으로 고르지 않는다 (시작부터 핵심 자산을 쥔 결과가 되어 분석이 무의미해짐).
+    여러 후보를 한 프로필의 start에 넣지 않는다 (동시에 모두 장악한 공격자가 되어 과대평가).
+    notes에는 어떤 가정을 했는지 사람이 읽을 문장을 덧붙인다.
+    """
+    notes = notes if notes is not None else []
     profiles = graph.doc.get("attacker_profiles")
-    if not profiles:
-        ext_ids = [aid for aid, a in graph.assets.items() if a.get("type") == "external"]
-        if ext_ids:
-            profiles = [{"id": "external", "start": ext_ids, "capability": "medium"}]
-        else:
-            # 외부 노드가 없는 내부 랩/망 IR: 워크스테이션·점프호스트·첫 호스트를 자동 후보로 제안
-            ws_ids = [
-                aid for aid, a in graph.assets.items()
-                if a.get("type") == "host" and a.get("role") in ("workstation", "jump_host")
-            ]
-            if not ws_ids:
-                ws_ids = [aid for aid, a in graph.assets.items() if a.get("type") == "host"][:1]
-            profiles = [{
-                "id": "insider-auto",
-                "start": ws_ids,
-                "initial_privilege": "user",
-                "capability": "medium",
-            }]
-    return list(profiles)
+    if profiles:
+        return list(profiles)
+
+    def capped(kind: str, ids: list[str]) -> list[str]:
+        if len(ids) > MAX_AUTO_PER_CATEGORY:
+            notes.append(
+                f"자동 시작점 후보({kind}) {len(ids)}개 중 앞의 {MAX_AUTO_PER_CATEGORY}개만 분석함. "
+                "나머지는 attacker_profiles에 직접 적어야 분석된다"
+            )
+        return ids[:MAX_AUTO_PER_CATEGORY]
+
+    out: list[dict[str, Any]] = []
+    ext_ids = [aid for aid, a in graph.assets.items() if a.get("type") == "external"]
+    for aid in capped("외부 노드", ext_ids):
+        out.append({"id": f"auto-ext-{aid}", "start": [aid], "capability": "medium",
+                    "description": f"자동 후보: 외부 노드 {aid}에서 시작"})
+    ep_ids = [
+        aid for aid, a in graph.assets.items()
+        if a.get("type") == "host" and a.get("role") in USER_ENDPOINT_ROLES
+    ]
+    for aid in capped("사용자 단말", ep_ids):
+        out.append({"id": f"auto-insider-{aid}", "start": [aid], "initial_privilege": "user", "capability": "medium",
+                    "description": f"자동 후보: 사용자 단말 {aid}의 사용자 권한 (피싱·내부자)"})
+    if not out:
+        seg_ids = [
+            gid for gid, g in graph.groups.items()
+            if g.get("kind") in SEGMENT_KINDS
+            and any(graph.assets[a].get("type") == "host" for a in graph.assets_in_group(gid))
+        ]
+        for gid in capped("망 구간", seg_ids):
+            out.append({"id": f"auto-adjacent-{gid}", "start": [f"group:{gid}"], "capability": "medium",
+                        "description": f"자동 후보: 망 구간 {gid}에 붙은 자격증명 없는 공격자 단말"})
+        if seg_ids:
+            notes.append(
+                "attacker_profiles·외부 노드·사용자 단말이 없어 망 구간마다 자격증명 없는 인접 공격자를 가정함 "
+                f"({', '.join(o['id'] for o in out)})"
+            )
+    if not out:
+        notes.append("시작점 후보가 없음 (외부 노드, 사용자 단말, 호스트가 있는 망 구간 모두 없음). attacker_profiles를 적어야 한다")
+    return out

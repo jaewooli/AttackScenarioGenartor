@@ -43,7 +43,22 @@
 |---|---|
 | 외부 공격자 (`start: [external:internet]`) | `foothold(external:internet, none)` — 인터넷 쪽 네트워크 위치만 있음 |
 | 내부자 (`start: [ws-01]`, `initial_privilege: user`) | `foothold(ws-01, user)` + 그 단말의 `session`에 연결된 주체가 있으면 `acts_as` |
-| `context.known_state` | 적힌 사실을 그 확률로 추가 (예: 이미 유출된 데이터, 이미 탈취된 계정) |
+| 망 인접 공격자 (`start: [group:net-lab]`) | 그 망 구간에 가상 공격자 단말 `attacker@net-lab`(external, 그룹 소속)을 붙이고 `foothold(attacker@net-lab, none)`. 그룹 단위 도달성을 그대로 받는다. 프로필마다 따로 붙인다 (11-30) |
+| `attacker_profile.initial_state` | 그 프로필에만 적힌 사실 추가 (예: 침해 가정으로 확보한 도메인 계정 `acts_as`). 형식은 `known_state`와 같다 (11-30) |
+| `context.known_state` | 모든 프로필에 적힌 사실을 그 확률로 추가 (예: 이미 유출된 데이터, 이미 탈취된 계정) |
+
+### 4.1 자동 시작점 후보 (`attacker_profiles`가 없을 때, 11-30)
+시나리오는 시작점마다 달라지므로 **후보마다 별도 프로필**을 만든다. 여러 후보를 한 프로필의 `start`에 넣으면 "모두 동시에 장악한 공격자"가 되어 과대평가한다.
+
+| 순서 | 후보 | 프로필 |
+|---|---|---|
+| 1 | 외부 노드마다 | `auto-ext-<id>`, 권한 none |
+| 2 | 사용자 단말(`workstation`, `jump_host`, `mobile_device`)마다 | `auto-insider-<id>`, 권한 user (피싱·내부자) |
+| 3 | 1·2가 하나도 없으면 호스트가 있는 망 구간(`subnet`, `vlan`, `network_segment`, `dmz`, `wireless`, `vpc`, `vcn`)마다 | `auto-adjacent-<그룹>`, `start: [group:<그룹>]` |
+
+- 도메인 컨트롤러·서버는 자동 시작점으로 고르지 않는다 (시작부터 핵심 자산을 쥐어 분석이 무의미해짐. 11-28 GOAD에서 dc01이 골라졌던 문제).
+- 범주마다 최대 10개. 넘으면 안내 문구를 남긴다 (`scengen analyze`가 `[참고]`로 출력). 같은 성격의 단말을 묶어 하나로 분석하는 것은 "나중에".
+- 어떤 가정을 했는지(망 인접 공격자 가정, 후보 생략)는 항상 안내 문구로 알린다.
 
 ## 5. 목표 조건과의 대응
 
