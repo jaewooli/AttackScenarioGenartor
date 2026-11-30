@@ -138,6 +138,10 @@ def _cmd_analyze(args: argparse.Namespace) -> int:
             f"[몬테카를로] 바깥 표본 {cfg.outer} × 안 표본 {cfg.inner}, 시드 {cfg.seed}. mc = 평균 [90% 구간]. "
             "'구간 거침'은 확률이 작아 구간에 표본 잡음이 크다는 뜻 (--inner를 늘림)"
         )
+        print(
+            "[확률의 의미] 이 공격자가 시도한다면 목표에 이를 확률. 공격이 시작될 가능성(동기·표적성)과 "
+            "시간·빈도는 포함하지 않고, 탐지·대응은 단계 성공 계수로만 근사한다 (docs/practice-review.md)"
+        )
     for note in notes:
         print(f"[참고] {note}")
     for v in variants:

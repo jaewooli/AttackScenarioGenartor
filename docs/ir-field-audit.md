@@ -8,6 +8,8 @@
 
 최초 감사: 2026-11-21 (필드 74개)
 
+**11-30 정정**: 실무 방법론 대비 점검(`docs/practice-review.md`)에서 이 표가 설계 의도(앞으로 읽을 것)와 현재 구현을 섞어 적었다는 것이 드러났다. "엔진이 읽는가" 칸을 **현재 코드 기준**으로 고쳤다 (14행). 계획은 괄호 안에 남긴다. 기호 R1~R11의 설명은 최초 감사 당시 얇은 엔진 기준이다. 지금 규칙 목록은 `src/scengen/rules/*.yaml` (`scengen rules`)이 기준이다.
+
 ## 기준
 
 ### 엔진 쪽: 읽는 곳
@@ -66,7 +68,7 @@
 ### asset (공통)
 | 필드 | 엔진이 읽는 곳 | 얻을 수 있는 곳 | 판정 |
 |---|---|---|---|
-| `asset.role` | P (역할별 사전분포), G, R8 (도메인 컨트롤러), R10 | 사람, 추론(포트·이름) | 핵심·사전분포 필수 |
+| `asset.role` | R8 (도메인 컨트롤러), R14 (단말 피싱), 자동 시작점·목표 후보 (11-30 정정: 역할별 사전분포는 없음) | 사람, 추론(포트·이름) | 핵심·사전분포 필수 |
 | `asset.groups` | N, R8, P (그룹 기본값 상속) | IaC, DIR, SCAN(서브넷) | 핵심 |
 | `asset.criticality` | G (목표 가치), S | 사람 | 핵심·사전분포 필수 |
 | `asset.config` | R2, R10, P | IaC 일부, SCAN 일부, 사람 | 핵심·사전분포 필수 |
@@ -77,28 +79,28 @@
 ### asset (타입별)
 | 필드 | 엔진이 읽는 곳 | 얻을 수 있는 곳 | 판정 |
 |---|---|---|---|
-| `asset.host.os` | R10 (사전확률), P | SCAN, DIR, IaC 일부 | 핵심 |
+| `asset.host.os` | — (11-30 정정: 아직 어떤 규칙도 읽지 않음. 계획: R10 사전확률) | SCAN, DIR, IaC 일부 | 핵심 |
 | `asset.host.ip` | — | SCAN, IaC | 메타 (P5 개체 병합) |
 | `asset.service+network_device.port` | N (`reaches.ports`와 맞춤), R10 | SCAN, IaC(보안 그룹) | 핵심 |
 | `asset.service+network_device.protocol` | N | SCAN, IaC | 핵심 |
-| `asset.service+network_device.product` | R10, P | SCAN | 핵심 |
-| `asset.service+network_device.version` | R10 (L2: 공개 취약점 대조) | SCAN 일부 | 핵심·사전분포 필수 |
+| `asset.service+network_device.product` | — (11-30 정정: 읽지 않음. 버전 → 취약점은 `vuln.*`로 옮겨 적음) | SCAN | 핵심 |
+| `asset.service+network_device.version` | — (11-30 정정: 읽지 않음. 버전 → 취약점은 `vuln.*`로 옮겨 적음, P5 어댑터) | SCAN 일부 | 핵심·사전분포 필수 |
 | `asset.service+network_device.kind` | — | 사람, DIR(예약 작업) | 메타 |
 | `asset.software.version` | — (L3) | SBOM, 패키지 목록 | 보류 |
 | `asset.software.ecosystem` | — (L3) | SBOM | 보류 |
 | `asset.software.usage` | — (L3) | 코드 분석 | 보류 |
 | `asset.identity.kind` | R1 (그룹인지), R5 (그룹은 세션 불가) | DIR, IaC(IAM) | 핵심 |
 | `asset.identity.scope` | — | DIR | 메타 |
-| `asset.credential.kind` | R7 (종류별 사용 확률) | 사람, 추론 | 의미 미정 (`rule-dsl.md` 5장에 정의안, P3에서 구현) |
+| `asset.credential.kind` | — (11-30 정정: R7은 종류를 구분하지 않음) | 사람, 추론 | 의미 미정 (`rule-dsl.md` 5장에 정의안, P3에서 구현) |
 | `asset.credential.scope` | — | 사람 | 메타 |
 | `asset.data.categories` | G, S (영향도 기본값) | 사람, LLM 추론 | 핵심·사전분포 필수 |
 | `asset.data.environment` | S (테스트 데이터는 영향 낮음) | 사람, 태그 추론 | 핵심·사전분포 필수 |
 | `asset.data.identifiers` | G (결합 목표 후보) | 사람, DB 스키마 | 핵심·사전분포 필수 |
-| `asset.data.volume` | S (영향도 크기) | 사람 | 의미 미정 (`rule-dsl.md` 5장에 정의안, P3에서 구현) |
+| `asset.data.volume` | — (11-30 정정: 영향도 추정에서 읽지 않음) | 사람 | 의미 미정 (`rule-dsl.md` 5장에 정의안, P3에서 구현) |
 | `asset.data.regulations` | S | 사람, `categories`에서 추론 | 의미 미정 (`rule-dsl.md` 5장에 정의안, P3에서 구현) |
 | `asset.business_service.downtime_impact` | S (중단 목표 가치) | 사람 | 의미 미정 (`rule-dsl.md` 5장에 정의안, P3에서 구현) |
 | `asset.policy.kind` | R11 (정책 → `manages` → 적용 대상) | DIR(그룹 정책), IaC(조직 정책) | 메타 (종류 구분용. 엔진은 `manages`와 권한만 읽음) |
-| `asset.external.trust_level` | V (협력사 시작점) | 사람 | 메타 |
+| `asset.external.trust_level` | — (11-30 정정: 읽지 않음. 외부 노드는 종류로만 시작점이 됨) | 사람 | 메타 |
 
 ### relation
 | 필드 | 엔진이 읽는 곳 | 얻을 수 있는 곳 | 판정 |
@@ -108,7 +110,7 @@
 | `relation.reaches.via` | N (경유 장비 방향성) | IaC(라우팅) | 핵심 |
 | `relation.reaches.effect` | N (거부 우선, 11-30 표현력 실험 N06에서 추가) | IaC(보안 그룹 거부 규칙), 방화벽 규칙 | 핵심 |
 | `relation.runs.as` | R4 | DIR(서비스 계정), 호스트 정보 | 핵심·사전분포 필수 |
-| `relation.runs.privilege` | R4 (얻는 권한 수준) | 호스트 정보 | 핵심·사전분포 필수 |
+| `relation.runs.privilege` | R10-priv (침해 시 얻는 권한 수준). R4는 읽지 않음 | 호스트 정보 | 핵심·사전분포 필수 |
 | `relation.has_permission.action` | R3 | DIR, IaC(IAM) | 핵심 |
 | `relation.has_permission.effect` | R3 (거부 우선) | DIR, IaC | 핵심 |
 | `relation.has_permission.inherit` | R3 (하위 객체 전파) | DIR | 핵심 |
@@ -117,12 +119,12 @@
 | `relation.authenticates_to.privilege` | R2 | DIR, 호스트 정보 | 핵심·사전분포 필수 |
 | `relation.authenticates_to.method` | — | DIR | 메타 (인증 방식은 서비스 `config`의 `auth.methods`가 담당) |
 | `relation.session.frequency` | R5 (세션이 있을 확률) | DIR(세션 수집), 사람 | 핵심·사전분포 필수 |
-| `relation.session.logon` | R5 (로그인 방식별 자격증명 노출 확률) | DIR | 핵심·사전분포 필수 |
+| `relation.session.logon` | R5 (네트워크 로그인은 자격증명 노출 낮음, 11-30 반영) | DIR | 핵심·사전분포 필수 |
 | `relation.stores.location` | — | 사람 | 메타 |
 | `relation.contains.encrypted` | G (암호화 → AND 조건), R9 | 사람, IaC(저장소 암호화) | 핵심 |
 | `relation.contains.key_ref` | G (키 획득 조건) | 사람, IaC(KMS 연결) | 핵심 |
-| `relation.trusts.kind` | R1/R2 (신뢰 종류별 전파 범위) | DIR, IaC(역할 위임) | 핵심 |
-| `relation.trusts.direction` | R1/R2 (방향) | DIR | 핵심 |
+| `relation.trusts.kind` | — (11-30 정정: R15는 신뢰 종류를 구분하지 않음) | DIR, IaC(역할 위임) | 핵심 |
+| `relation.trusts.direction` | — (11-30 정정: R15는 `from`→`to` 방향만 씀, direction 필드는 읽지 않음) | DIR | 핵심 |
 | `relation.hosts+grants+depends_on+manages.kind` | — | 사람 | 메타 |
 
 ### impact_goal, attacker_profile, context
@@ -131,7 +133,7 @@
 | `impact_goal.harm` | G, S | 사람 / 자동 생성 | 핵심 |
 | `impact_goal.condition` | G (DAG 뿌리) | 사람 / 자동 생성 | 핵심 |
 | `impact_goal.impact` | S | 사람 / `criticality`·`categories`에서 | 핵심·사전분포 필수 |
-| `impact_goal.cia` | S (조직 우선순위와 곱함) | `harm`에서 유도 가능 | 메타 (중복 가능성, P3에서 재검토) |
+| `impact_goal.cia` | — (11-30 정정: 위험도 계산(WBS 3.5) 전이라 읽지 않음) | `harm`에서 유도 가능 | 메타 (중복 가능성, P3에서 재검토) |
 | `impact_goal.description` | — | 사람 | 메타 |
 | `attacker_profile.start` | V (시작 상태. `group:` 참조는 그 망에 붙은 가상 공격자 단말) | 사람 / 자동 후보 | 핵심 |
 | `attacker_profile.initial_privilege` | V | 사람 | 핵심 |
@@ -143,8 +145,8 @@
 | `context.known_state` | V (시작 상태) | 사람 | 핵심 |
 | `context.defaults` | P | 사람 | 핵심·사전분포 필수 |
 | `context.scope` | N, G (제외 대상) | 사람 | 핵심 |
-| `context.analysis` | G (목표 필터) | 사람 | 의미 미정 (`rule-dsl.md` 5장에 정의안, P3에서 구현) |
-| `context.organization` | S (CIA 우선순위) | 사람 | 의미 미정 (`rule-dsl.md` 5장에 정의안, P3에서 구현) |
+| `context.analysis` | — (11-30 정정: 목표 필터 미구현) | 사람 | 의미 미정 (`rule-dsl.md` 5장에 정의안, P3에서 구현) |
+| `context.organization` | — (11-30 정정: 위험도 계산(WBS 3.5) 전이라 읽지 않음) | 사람 | 의미 미정 (`rule-dsl.md` 5장에 정의안, P3에서 구현) |
 | `context.narrative` | — (P6 LLM 검토 층) | 사람 | 보류 |
 
 ## 감사 결과 (2026-11-21)

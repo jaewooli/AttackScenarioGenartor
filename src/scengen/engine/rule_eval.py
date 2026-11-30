@@ -26,7 +26,7 @@ from typing import Any, Iterator
 
 from ..ir.validate import profile_variants
 from ..rules.loader import RULES_DIR, WHEN_CLAUSES, load_rules
-from .common import graph_for_profile, initial_facts, resolve_profiles, segment_notes
+from .common import c2_notes, graph_for_profile, initial_facts, resolve_profiles, segment_notes
 from .dag import evaluate_goals
 from .attrs import REL_ATTR_DOMAINS, attr_distribution, ev_in, negate
 from .graph import InfraGraph, is_group_ref, strip_group_prefix
@@ -39,6 +39,7 @@ REL_ATTR_DEFAULTS: dict[str, Any] = {
     "encrypted": False,
     "privilege": "user",
     "frequency": "unknown",
+    "logon": "unknown",
 }
 
 # 조건부 권한(has_permission.condition)은 조건 충족 여부를 모르므로 확률을 낮춘다 (얇은 엔진과 같은 값)
@@ -210,6 +211,8 @@ class RuleEvaluator:
         self._facts_by_kind: dict[str, list[Fact]] = {}
         self._pending: list[tuple[CompiledRule, list[FactPattern], Bind]] = []
         self._top_level: dict[str, int] = {}
+        # modifier 결과 캐시: modifier는 IR만 읽으므로 (규칙, modifier, 쓰는 변수 값)이 같으면 결과가 같다
+        self._mod_cache: dict[tuple[Any, ...], tuple[tuple[str, float], ...] | None] = {}
         self._semi_naive = True
         self._direct_groups: dict[str, set[str]] = {
             aid: set(a.get("groups") or []) for aid, a in graph.assets.items()
@@ -325,11 +328,11 @@ class RuleEvaluator:
         cond: list[tuple[tuple[tuple[str, float], ...], float]] = []
         expected = 1.0  # 불확실한 modifier의 기대 계수 (점 추정용)
         have = set(b.evidence)
-        for mcond, mf in rule.modifiers:
-            mb = next(iter(self._solve(rule, [mcond], b)), None)
-            if mb is None:
+        for i, (mcond, mf) in enumerate(rule.modifiers):
+            ev = self._modifier_evidence(rule, i, mcond, b)
+            if ev is None:
                 continue
-            unsure = tuple(e for e in mb.evidence if e not in have and e[1] < 1.0)
+            unsure = tuple(e for e in ev if e not in have and e[1] < 1.0)
             if not unsure:
                 factor *= mf
                 continue
@@ -350,6 +353,20 @@ class RuleEvaluator:
                 continue  # 자기 자신을 다시 유도하는 단계는 만들지 않는다
             note = ", ".join(f"{k}={v}" for k, v in b.env if not str(k).startswith("_"))
             yield DerivationStep(rule.id, concl, b.premises, p, note, sources, factor, b.evidence, tuple(cond))
+
+    def _modifier_evidence(
+        self, rule: CompiledRule, idx: int, mcond: dict[str, Any], b: Bind
+    ) -> tuple[tuple[str, float], ...] | None:
+        """modifier가 맞으면 그 modifier 자체가 쓴 근거, 안 맞으면 None (변수 값별 캐시)."""
+        names = sorted(_clause_vars(mcond))
+        key = (rule.id, idx, b.perm_action, tuple(b.get(n) for n in names))
+        if key in self._mod_cache:
+            return self._mod_cache[key]
+        fresh = Bind(tuple((n, b.get(n)) for n in names if b.has(n)), 1.0, (), (), b.perm_action)
+        mb = next(iter(self._solve(rule, [mcond], fresh)), None)
+        out = None if mb is None else mb.evidence
+        self._mod_cache[key] = out
+        return out
 
     # ------------------------------------------------------------------ 사실 패턴
     def _match_fact(self, rule: CompiledRule, pat: FactPattern, b: Bind) -> Iterator[Bind]:
@@ -814,6 +831,7 @@ def analyze_doc_rules(
         rules = load_ruleset()
     if notes is not None:
         notes.extend(segment_notes(base))
+        notes.extend(c2_notes(base))
     out: list[VariantResult] = []
     for prof in resolve_profiles(base, notes):
         graph = graph_for_profile(doc, prof, base)

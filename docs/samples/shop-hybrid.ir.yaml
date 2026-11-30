@@ -22,6 +22,7 @@ context:
     org.vulnerability_scanning: continuous
     org.threat_intel: true
     org.attack_surface_management: true
+    detection.monitoring: business_hours
     logging.centralized: true
     network.dlp: true
     auth.password_policy: standard
@@ -278,6 +279,7 @@ relations:
   - { type: session, from: u-staff, to: saas-mail, logon: network, frequency: persistent }
   - { type: hosts, from: node-01, to: pod-api }
   - { type: reaches, from: "group:wifi-guest", to: ext-internet, ports: [443] }
+  - { type: reaches, from: "group:office", to: ext-internet, ports: [80, 443], protocol: tcp, note: "사내 웹 접속 (필터링 적용)" }
 
   - { type: contains, from: store-public, to: data-product-images }
   - { type: has_permission, from: ext-internet, to: store-public, action: read, effect: allow, note: "공개 읽기" }

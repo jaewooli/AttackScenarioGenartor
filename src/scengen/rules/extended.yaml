@@ -75,6 +75,23 @@ rules:
           factor: 0.60
         - when: { config: [$ws, host.execution_control, enforce] }
           factor: 0.40
+        # 조종 통로(C2): 피싱으로 실행된 코드는 단말에서 밖으로 연결을 열어야 한다 (11-30 실무 점검).
+        # 단말 → 공격자 외부 노드 도달 규칙이 없으면 DNS 같은 은닉 통로만 남는다고 보고 크게 낮춘다
+        - when: { not: { reaches: { from: $ws, to: $ext } } }
+          factor: 0.35
+        - when: { config: [$ws, network.web_filtering, true] }
+          factor: 0.70
+        - when: { config: [$ws, network.tls_inspection, true] }
+          factor: 0.85
+        - when: { config: [$ws, host.behavior_prevention, true] }
+          factor: 0.75
+        # 탐지·대응 근사 (EBIOS RM 기본 행동 가능성의 '탐지·대응 능력'. 시간 모델 없이 '탐지되어 그 단계가 막힐 가능성')
+        - when: { config: [$ws, detection.monitoring, continuous] }
+          factor: 0.75
+        - when: { config: [$ws, detection.monitoring, business_hours] }
+          factor: 0.90
+        - when: { config: [$ws, logging.centralized, true] }
+          factor: 0.90
 
   - id: R15
     name: "신뢰 관계 경유 접근"
@@ -269,6 +286,13 @@ rules:
       modifiers:
         - when: { config: [$a, host.credential_protection, true] }
           factor: 0.50
+        # 탐지·대응 근사 (EBIOS RM 기본 행동 가능성의 '탐지·대응 능력'. 시간 모델 없이 '탐지되어 그 단계가 막힐 가능성')
+        - when: { config: [$b, detection.monitoring, continuous] }
+          factor: 0.70
+        - when: { config: [$b, detection.monitoring, business_hours] }
+          factor: 0.85
+        - when: { config: [$b, logging.centralized, true] }
+          factor: 0.90
 
   - id: R18
     name: "호스팅 서버(하이퍼바이저·노드) 장악 → 게스트 제어"

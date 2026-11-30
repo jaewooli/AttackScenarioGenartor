@@ -100,6 +100,13 @@ rules:
           factor: 0.40
         - when: { config: [$actor, account.dormant, true] }
           factor: 0.70
+        # 탐지·대응 근사 (EBIOS RM 기본 행동 가능성의 '탐지·대응 능력'. 시간 모델 없이 '탐지되어 그 단계가 막힐 가능성')
+        - when: { config: [$target, detection.monitoring, continuous] }
+          factor: 0.70
+        - when: { config: [$target, detection.monitoring, business_hours] }
+          factor: 0.85
+        - when: { config: [$target, logging.centralized, true] }
+          factor: 0.90
 
   - id: R2-service
     name: "정상 로그인 (실행 호스트 경유 서비스 접속)"
@@ -130,6 +137,13 @@ rules:
           factor: 0.40
         - when: { config: [$actor, account.dormant, true] }
           factor: 0.70
+        # 탐지·대응 근사 (EBIOS RM 기본 행동 가능성의 '탐지·대응 능력'. 시간 모델 없이 '탐지되어 그 단계가 막힐 가능성')
+        - when: { config: [$host, detection.monitoring, continuous] }
+          factor: 0.70
+        - when: { config: [$host, detection.monitoring, business_hours] }
+          factor: 0.85
+        - when: { config: [$host, logging.centralized, true] }
+          factor: 0.90
 
   # ---- R3: 권한 정규화 어휘 기반 (대상 타입·행위별로 실행 가능하게 분해) ----
   - id: R3-data-read
@@ -440,8 +454,9 @@ rules:
       actor: { type: identity }
       target: { type: asset }
       freq: { type: value }
+      logon: { type: value }
     when:
-      - relation: { type: session, from: $actor, to: $target, frequency: $freq }
+      - relation: { type: session, from: $actor, to: $target, frequency: $freq, logon: $logon }
     requires:
       - foothold($target, admin)
     adds:
@@ -459,6 +474,18 @@ rules:
           factor: 0.60
         - when: { config: [$target, host.credential_protection, true] }
           factor: 0.50
+        # 로그인 방식: 네트워크 로그인은 대상 메모리에 재사용 가능한 자격증명을 거의 남기지 않는다 (11-30 실무 점검)
+        - when: { eq: [$logon, network] }
+          factor: 0.20
+        - when: { config: [$target, host.behavior_prevention, true] }
+          factor: 0.70
+        # 탐지·대응 근사 (EBIOS RM 기본 행동 가능성의 '탐지·대응 능력'. 시간 모델 없이 '탐지되어 그 단계가 막힐 가능성')
+        - when: { config: [$target, detection.monitoring, continuous] }
+          factor: 0.75
+        - when: { config: [$target, detection.monitoring, business_hours] }
+          factor: 0.90
+        - when: { config: [$target, logging.centralized, true] }
+          factor: 0.90
 
   - id: R6
     name: "보관된 자격증명 추출"
@@ -479,6 +506,15 @@ rules:
       modifiers:
         - when: { config: [$asset, host.metadata_service_protection, true] }
           factor: 0.45
+        - when: { config: [$asset, host.behavior_prevention, true] }
+          factor: 0.80
+        # 탐지·대응 근사 (EBIOS RM 기본 행동 가능성의 '탐지·대응 능력'. 시간 모델 없이 '탐지되어 그 단계가 막힐 가능성')
+        - when: { config: [$asset, detection.monitoring, continuous] }
+          factor: 0.80
+        - when: { config: [$asset, detection.monitoring, business_hours] }
+          factor: 0.90
+        - when: { config: [$asset, logging.centralized, true] }
+          factor: 0.90
 
   - id: R7
     name: "탈취 자격증명으로 신원 획득"
@@ -793,6 +829,15 @@ rules:
           factor: 0.75
         - when: { config: [$host, host.execution_control, enforce] }
           factor: 0.60
+        - when: { config: [$host, host.behavior_prevention, true] }
+          factor: 0.75
+        # 탐지·대응 근사 (EBIOS RM 기본 행동 가능성의 '탐지·대응 능력'. 시간 모델 없이 '탐지되어 그 단계가 막힐 가능성')
+        - when: { config: [$host, detection.monitoring, continuous] }
+          factor: 0.80
+        - when: { config: [$host, detection.monitoring, business_hours] }
+          factor: 0.90
+        - when: { config: [$host, logging.centralized, true] }
+          factor: 0.90
         - when: { config: [$host, vuln.privilege_escalation, known_exploited] }
           factor: 2.60
         - when: { config: [$host, vuln.privilege_escalation, known] }

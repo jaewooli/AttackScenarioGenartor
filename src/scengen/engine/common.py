@@ -13,6 +13,8 @@ from .model import PRIVILEGE_ORDER, DerivationStep, Fact, obj_confidence, priv_a
 
 # 외부 전송 통제(network.dlp)가 반출 경로의 출발 자산(또는 그 망)에 적용되면 반출 경로 확신도에 곱한다
 DLP_FACTOR = 0.5
+# 탐지·대응 운영 수준(detection.monitoring)이 반출 출발 자산에 적용되면 곱한다 (탐지되어 반출이 막힐 가능성)
+MONITORING_FACTOR = {"continuous": 0.70, "business_hours": 0.85}
 
 def best_footholds(facts: set[Fact]) -> dict[str, str]:
     """자산별 현재 최고 foothold 권한 수준을 반환한다."""
@@ -131,10 +133,13 @@ def initial_facts(graph: InfraGraph, profile: dict[str, Any], knowledge: str) ->
 
 
 def _dlp(graph: InfraGraph, asset_id: str) -> float:
-    """DLP 계수의 기대값 (DLP가 있을 확률 q: q × DLP_FACTOR + (1 − q))."""
+    """반출 통제 계수의 기대값: DLP(있을 확률 q: q × DLP_FACTOR + (1 − q)) × 탐지·대응 운영 수준."""
     _, dist = graph.config_dist(asset_id, "network.dlp")
     q = dist.get(True, 0.0)
-    return q * DLP_FACTOR + (1.0 - q)
+    f = q * DLP_FACTOR + (1.0 - q)
+    _, mon = graph.config_dist(asset_id, "detection.monitoring")
+    f *= sum(p * MONITORING_FACTOR.get(v, 1.0) for v, p in mon.items()) if mon else 1.0
+    return f
 
 
 def egress_path(graph: InfraGraph, facts: set[Fact], data_id: str, egress: str) -> tuple[bool, float, str]:
@@ -199,6 +204,24 @@ def segment_notes(graph: InfraGraph) -> list[str]:
     return [
         f"망 구간 {', '.join(silent)}: 호스트가 여럿인데 구간 내부 도달 규칙이 없어 구간 안 이동은 분석하지 않음. "
         "서로 닿는다고 가정하려면 그룹에 network.intra_segment_reach: true (확신도는 confidence)"
+    ]
+
+
+def c2_notes(graph: InfraGraph) -> list[str]:
+    """사용자 단말 중 외부로 나가는 도달 규칙이 없는 단말 안내 (피싱 진입의 조종 통로를 은닉 통로로만 봄)."""
+    has_ext = any(a.get("type") == "external" for a in graph.assets.values())
+    if not has_ext:
+        return []
+    silent = [
+        aid for aid, a in graph.assets.items()
+        if a.get("type") == "host" and a.get("role") in USER_ENDPOINT_ROLES and not graph.has_egress_to_external(aid)
+    ]
+    if not silent:
+        return []
+    shown = ", ".join(silent[:5]) + (f" 외 {len(silent) - 5}개" if len(silent) > 5 else "")
+    return [
+        f"사용자 단말 {shown}: 외부로 나가는 도달 규칙이 없어 피싱 진입(R14)의 조종 통로를 DNS 같은 은닉 통로로만 봄 "
+        "(확률 × 0.35). 웹 접속이 열려 있으면 reaches로 적는다"
     ]
 
 

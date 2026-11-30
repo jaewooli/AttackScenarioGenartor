@@ -140,6 +140,9 @@ CONFIG_KEYS: dict[str, ConfigKey] = {
     # ---- 로깅
     "logging.centralized": _b(("host", "service", "group", "context"), "중앙 로그 수집 (원격 보관)"),
     "logging.audit": _e(("none", "partial", "full"), ("host", "service", "data_store", "group", "context"), "감사 로그 수준"),
+    "detection.monitoring": _e(("none", "business_hours", "continuous"), ("host", "group", "context"),
+                               "보안 이벤트를 보고 대응하는 운영 수준 (없음 / 업무 시간 / 상시). "
+                               "로그 수집(logging.*)과 달리 사람이나 자동 대응이 실제로 반응하는지"),
     # ---- 저장소, 백업
     "storage.immutable": _b(("data_store",), "변경·삭제 불가 보관 (백업 보호)"),
     "storage.offsite": _b(("data_store",), "원본과 분리된 위치에 보관"),

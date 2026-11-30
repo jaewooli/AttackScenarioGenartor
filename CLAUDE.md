@@ -63,6 +63,7 @@
 | `docs/attacker-state.md` | 공격자 상태 모델 (WBS 2.1) |
 | `docs/rule-dsl.md` | 규칙 DSL 형식, 평가기 실행 의미, 목표 DAG, 몬테카를로 (WBS 2.2, 3.1, 3.3, 3.4) |
 | `docs/ir-field-audit.md` | IR 필드 감사 (엔진이 읽는가 × 입력에서 얻는가) |
+| `docs/practice-review.md` | 실무 방법론(EBIOS RM, NIST 800-30, TIBER-EU, FAIR, MulVAL, coreLang, BloodHound, ATT&CK) 대비 모델 점검: 없는 것의 정당성, 있는 것의 역할 |
 | `docs/expressiveness-audit.md` | 인프라 표현력 실험: 세부 하나를 바꾼 IR 변형이 결과를 기대 방향으로 바꾸는지 (`tests/probes.py`) |
 | `docs/mitigation-coverage.md` | ATT&CK 완화책 대조표 (**생성 문서**, 원본: `src/scengen/ir/mitigation_map.yaml`) |
 | `docs/config-keys.md` | 설정 키 사전 (**생성 문서**, 원본: `src/scengen/ir/vocab.py`) |

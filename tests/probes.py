@@ -28,7 +28,7 @@ from scengen.ir.validate import validate_ir
 
 Doc = dict[str, Any]
 
-GOALS = ("g-exfil", "g-read", "g-dom", "g-dom2")
+GOALS = ("g-exfil", "g-read", "g-dom", "g-dom2", "g-ws")
 
 
 def base_infra() -> Doc:
@@ -84,6 +84,9 @@ def base_infra() -> Doc:
             {"id": "g-exfil", "harm": "exfiltrate", "condition": {"exfiltrated": "data-cust"}, "impact": {"level": "high"}},
             {"id": "g-read", "harm": "exfiltrate", "condition": {"read": "data-cust"}, "impact": {"level": "high"}},
             {"id": "g-dom", "harm": "misuse", "condition": {"controls": "group:dom-corp"}, "impact": {"level": "critical"}},
+            # 사용자 단말 장악 (피싱 진입과 조종 통로 실험용)
+            {"id": "g-ws", "harm": "misuse", "condition": {"privilege": {"asset": "ws-01", "level": "user"}},
+             "impact": {"level": "medium"}},
         ],
         "attacker_profiles": [
             {"id": "external", "start": ["internet"], "capability": "medium", "knowledge": "informed", "egress": "from_ir"}
@@ -505,6 +508,54 @@ def _(d: Doc) -> None:
 def _(d: Doc) -> None:
     PROBE_BY_ID["N12"].edit(d)
     _gcfg(d, "net-dmz", "network.intra_segment_reach", {"source": "assumed", "distribution": {"kind": "bernoulli", "p": 0.5}})
+
+
+# ---------------------------------------------------------------------- 4차: 실무 방법론 점검 반영 (docs/practice-review.md)
+@probe("S22", "서버", "관리자 세션이 네트워크 로그인 (자격증명이 메모리에 안 남음)", "g-dom", "down")
+def _(d: Doc) -> None:
+    _rels(d, "session", "u-admin", "app-01")[0]["logon"] = "network"
+
+
+@probe("D01", "탐지", "탐지·대응 상시 운영 (조직 기본값)", "g-dom", "down")
+def _(d: Doc) -> None:
+    _ctx(d, "detection.monitoring", "continuous")
+
+
+@probe("D02", "탐지", "탐지·대응 업무 시간만 (조직 기본값)", "g-dom", "down",
+       note="상시(D01)보다 덜 내려가야 함 → 테스트에서 크기 비교")
+def _(d: Doc) -> None:
+    _ctx(d, "detection.monitoring", "business_hours")
+
+
+@probe("D03", "탐지", "DC 로그 중앙 수집", "g-dom", "down")
+def _(d: Doc) -> None:
+    _cfg(d, "dc-01", "logging.centralized", True)
+
+
+@probe("D04", "탐지", "행위 기반 차단 (관리자 세션이 있는 앱 서버)", "g-dom", "down")
+def _(d: Doc) -> None:
+    _cfg(d, "app-01", "host.behavior_prevention", True)
+
+
+@probe("D05", "탐지", "반출 출발 망(앱망) 상시 탐지·대응", "g-exfil", "down")
+def _(d: Doc) -> None:
+    _gcfg(d, "net-app", "detection.monitoring", "continuous")
+
+
+@probe("P01", "조종 통로", "사내 단말에서 인터넷으로 나가는 웹 접속 허용", "g-ws", "up",
+       note="기준에는 사내망 → 인터넷 규칙이 없어 피싱 진입의 조종 통로를 은닉 통로로만 봄")
+def _(d: Doc) -> None:
+    d["relations"].append({"type": "reaches", "from": "group:net-corp", "to": "internet", "ports": [80, 443], "protocol": "tcp"})
+
+
+@probe("P02", "조종 통로", "사내망 웹 필터링", "g-ws", "down")
+def _(d: Doc) -> None:
+    _gcfg(d, "net-corp", "network.web_filtering", True)
+
+
+@probe("P03", "조종 통로", "사내망 암호화 트래픽 검사", "g-ws", "down")
+def _(d: Doc) -> None:
+    _gcfg(d, "net-corp", "network.tls_inspection", True)
 
 
 # ---------------------------------------------------------------------- 세부 수준 (LoD)

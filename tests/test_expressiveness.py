@@ -48,6 +48,11 @@ def test_uncertain_setting_moves_less_than_confirmed(base_probs, rules):
     assert base < half < full
 
 
+def test_detection_levels_are_ordered(base_probs, rules):
+    """상시 탐지·대응 < 업무 시간 < 없음."""
+    assert _after("D01", rules) < _after("D02", rules) < base_probs["g-dom"]
+
+
 def test_vuln_levels_are_ordered(rules):
     """취약점 수준이 높을수록 확률이 높다 (none < 기준(모름) < suspected < known < known_exploited)."""
     vals = []

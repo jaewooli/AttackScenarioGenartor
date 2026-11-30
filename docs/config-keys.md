@@ -3,7 +3,7 @@
 > 생성된 문서다. 직접 고치지 말고 `src/scengen/ir/vocab.py`를 고친 뒤
 > `.venv/bin/scengen vocab --markdown > docs/config-keys.md`로 다시 만든다.
 
-키 69개. 붙일 수 있는 곳: 자산 타입, `group`(그룹), `context`(`context.defaults`, 조직 전체 기본값).
+키 70개. 붙일 수 있는 곳: 자산 타입, `group`(그룹), `context`(`context.defaults`, 조직 전체 기본값).
 
 YAML 주의: 따옴표 없는 `on`/`off`/`yes`/`no`는 참/거짓으로 읽힌다. 그래서 허용값에 이 단어들을 쓰지 않는다.
 
@@ -67,6 +67,7 @@ YAML 주의: 따옴표 없는 `on`/`off`/`yes`/`no`는 참/거짓으로 읽힌�
 | `network.ddos_protection` | true / false | service, group, network_device, context | 대규모 트래픽 공격 방어 |
 | `logging.centralized` | true / false | host, service, group, context | 중앙 로그 수집 (원격 보관) |
 | `logging.audit` | none / partial / full | host, service, data_store, group, context | 감사 로그 수준 |
+| `detection.monitoring` | none / business_hours / continuous | host, group, context | 보안 이벤트를 보고 대응하는 운영 수준 (없음 / 업무 시간 / 상시). 로그 수집(logging.*)과 달리 사람이나 자동 대응이 실제로 반응하는지 |
 | `storage.immutable` | true / false | data_store | 변경·삭제 불가 보관 (백업 보호) |
 | `storage.offsite` | true / false | data_store | 원본과 분리된 위치에 보관 |
 | `ot.operating_mode_locked` | true / false | host, group, context | 제어기 운전 모드 변경 잠금 |
