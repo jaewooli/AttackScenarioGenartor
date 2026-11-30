@@ -98,6 +98,11 @@ rules:
       modifiers:
         - when: { config: [$target, auth.mfa, true] }
           factor: 0.40
+        # 11-30 키 정리: 피싱 방지형 다중 인증은 중간자·푸시 피로 공격으로도 뚫기 어렵다
+        - when: { all: [ { config: [$target, auth.mfa, true] }, { any: [ { config: [$target, auth.mfa_strength, phishing_resistant] }, { config: [$actor, auth.mfa_strength, phishing_resistant] } ] } ] }
+          factor: 0.50
+        - when: { config: [$actor, account.enabled, false] }
+          factor: 0.05
         - when: { config: [$actor, account.dormant, true] }
           factor: 0.70
         # 탐지·대응 근사 (EBIOS RM 기본 행동 가능성의 '탐지·대응 능력'. 시간 모델 없이 '탐지되어 그 단계가 막힐 가능성')
@@ -135,6 +140,11 @@ rules:
       modifiers:
         - when: { config: [$svc, auth.mfa, true] }
           factor: 0.40
+        # 11-30 키 정리: 피싱 방지형 다중 인증은 중간자·푸시 피로 공격으로도 뚫기 어렵다
+        - when: { all: [ { config: [$svc, auth.mfa, true] }, { any: [ { config: [$svc, auth.mfa_strength, phishing_resistant] }, { config: [$actor, auth.mfa_strength, phishing_resistant] } ] } ] }
+          factor: 0.50
+        - when: { config: [$actor, account.enabled, false] }
+          factor: 0.05
         - when: { config: [$actor, account.dormant, true] }
           factor: 0.70
         # 탐지·대응 근사 (EBIOS RM 기본 행동 가능성의 '탐지·대응 능력'. 시간 모델 없이 '탐지되어 그 단계가 막힐 가능성')
@@ -477,6 +487,9 @@ rules:
         # 로그인 방식: 네트워크 로그인은 대상 메모리에 재사용 가능한 자격증명을 거의 남기지 않는다 (11-30 실무 점검)
         - when: { eq: [$logon, network] }
           factor: 0.20
+        # 11-30 키 정리: 토큰이 발급 기기에 묶여 있으면 훔친 웹·SaaS 세션 토큰을 재사용하기 어렵다
+        - when: { all: [ { asset_type: { asset: $target, type: service } }, { config: [$target, auth.token_binding, true] } ] }
+          factor: 0.40
         - when: { config: [$target, host.behavior_prevention, true] }
           factor: 0.70
         # 탐지·대응 근사 (EBIOS RM 기본 행동 가능성의 '탐지·대응 능력'. 시간 모델 없이 '탐지되어 그 단계가 막힐 가능성')
@@ -532,6 +545,14 @@ rules:
     probability:
       base: { kind: beta, alpha: 9.0, beta: 1.0 }
       capability_scale: false
+      modifiers:
+        # 11-30 키 정리: 자격증명이 바뀌었으면 탈취한 값이 쓸모없다
+        - when: { config: [$cred, auth.credential_rotation, periodic] }
+          factor: 0.75
+        - when: { config: [$cred, auth.credential_rotation, automatic] }
+          factor: 0.40
+        - when: { config: [$actor, account.enabled, false] }
+          factor: 0.05
 
   - id: R8
     name: "도메인·그룹 장악 및 소속 호스트 제어"
@@ -749,6 +770,8 @@ rules:
           factor: 0.60
         - when: { config: [$host, host.exploit_protection, true] }
           factor: 0.70
+        - when: { any: [ { config: [$svc, host.application_isolation, true] }, { config: [$host, host.application_isolation, true] } ] }
+          factor: 0.75
         - when: { config: [$host, network.intrusion_prevention, true] }
           factor: 0.75
         - when: { config: [$host, host.execution_control, enforce] }
@@ -831,6 +854,19 @@ rules:
           factor: 0.60
         - when: { config: [$host, host.behavior_prevention, true] }
           factor: 0.75
+        # 11-30 키 정리: 권한 상승 기법(설정 저장소·환경 변수·라이브러리 하이재킹, 서명 안 된 코드)을 막는 설정
+        - when: { config: [$host, host.elevation_prompt, strict] }
+          factor: 0.85
+        - when: { config: [$host, host.elevation_prompt, disabled] }
+          factor: 1.25
+        - when: { config: [$host, host.registry_permissions_restricted, true] }
+          factor: 0.90
+        - when: { config: [$host, host.env_permissions_restricted, true] }
+          factor: 0.90
+        - when: { config: [$host, host.library_loading_restricted, true] }
+          factor: 0.90
+        - when: { config: [$host, host.code_signing_enforced, true] }
+          factor: 0.85
         # 탐지·대응 근사 (EBIOS RM 기본 행동 가능성의 '탐지·대응 능력'. 시간 모델 없이 '탐지되어 그 단계가 막힐 가능성')
         - when: { config: [$host, detection.monitoring, continuous] }
           factor: 0.80

@@ -23,7 +23,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import Any
 
-from .common import egress_path
+from .common import egress_path, expected_factor
 from .goals import generate_auto_goals
 from .graph import InfraGraph, is_group_ref, strip_group_prefix
 from .model import DerivationStep, Fact, GoalOutcome, priv_at_least
@@ -163,8 +163,15 @@ def build_condition(
         return leaf(Fact.data_access(did, "read"), p, f"egress={egress}", key) if ok else NEVER
     if "read" in cond:
         return leaf(Fact.data_access(str(cond["read"]), "read"))
-    if "tampered" in cond or "destroyed" in cond:
-        return leaf(Fact.data_access(str(cond.get("tampered") or cond.get("destroyed")), "write"))
+    if "tampered" in cond:
+        return leaf(Fact.data_access(str(cond["tampered"]), "write"))
+    if "destroyed" in cond:
+        # 변경 불가·분리 보관된 사본이 있으면 쓰기 권한을 얻어도 데이터가 사라지지 않는다 (11-30 키 정리)
+        did = str(cond["destroyed"])
+        survive = _backup_factor(graph, did)
+        if survive <= 0.0:
+            return NEVER
+        return leaf(Fact.data_access(did, "write"), survive, "backup", f"backup:{did}" if survive < 1.0 else "")
     if "disrupted" in cond:
         return _service_control(str(cond["disrupted"]), graph, facts, "disrupt")
     if "misused" in cond:
@@ -181,7 +188,12 @@ def build_condition(
         if kind == "business_service":
             return _service_control(target, graph, facts, "misuse")
         holders = [target] + [r["from"] for r in graph.by_type.get("hosts", []) if r["to"] == target]
-        return _any_or_never([n for h in holders for n in _footholds_at_least(facts, h, "admin", f"misuse via {h}")])
+        alts = []
+        for h in holders:
+            ot = _ot_factor(graph, h)
+            alts += [CondNode("fact", fact=n.fact, label=n.label, factor=ot, evidence_key=f"ot:{h}" if ot < 1.0 else "")
+                     for n in _footholds_at_least(facts, h, "admin", f"misuse via {h}")]
+        return _any_or_never(alts)
     if "privilege" in cond:
         spec = cond["privilege"] or {}
         return _any_or_never(_footholds_at_least(facts, str(spec.get("asset")), str(spec.get("level", "admin")), "privilege"))
@@ -218,8 +230,37 @@ def _service_control(biz: str, graph: InfraGraph, facts: set[Fact], verb: str) -
     alts: list[CondNode] = []
     for cid in [biz] + deps:
         for hid in [cid] + [r["from"] for r in graph.by_type.get("runs", []) if r["to"] == cid]:
-            alts.extend(_footholds_at_least(facts, hid, "admin", f"{verb} via {hid}"))
+            ot = _ot_factor(graph, hid)
+            for n in _footholds_at_least(facts, hid, "admin", f"{verb} via {hid}"):
+                alts.append(CondNode("fact", fact=n.fact, label=n.label, factor=ot,
+                                     evidence_key=f"ot:{hid}" if ot < 1.0 else ""))
     return _any_or_never(alts)
+
+
+# 백업 보호: 저장소별로 사본이 살아남지 못할 확률에 곱한다. 제어기 잠금: 공정 중단·변조가 통할 확률에 곱한다
+BACKUP_FACTORS = {"storage.immutable": {True: 0.0}, "storage.offsite": {True: 0.7}}
+OT_FACTORS = {"ot.operating_mode_locked": {True: 0.4}, "ot.variable_write_restricted": {True: 0.6}}
+OT_ROLES = ("plc", "hmi", "scada_server")
+
+
+def _backup_factor(graph: InfraGraph, data_id: str) -> float:
+    """데이터를 담은 저장소 중 보호된 사본이 하나라도 살아남으면 파괴 실패. 반환 = 파괴가 통할 확률."""
+    f = 1.0
+    for r in graph.by_type.get("contains", []):
+        if r["to"] != data_id:
+            continue
+        for key, factors in BACKUP_FACTORS.items():
+            f *= expected_factor(graph, r["from"], key, factors)
+    return f
+
+
+def _ot_factor(graph: InfraGraph, host_id: str) -> float:
+    if (graph.assets.get(host_id) or {}).get("role") not in OT_ROLES:
+        return 1.0
+    f = 1.0
+    for key, factors in OT_FACTORS.items():
+        f *= expected_factor(graph, host_id, key, factors)
+    return f
 
 
 def _achieved(node: CondNode) -> bool:

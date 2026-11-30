@@ -26,7 +26,7 @@ from typing import Any, Iterator
 
 from ..ir.validate import profile_variants
 from ..rules.loader import RULES_DIR, WHEN_CLAUSES, load_rules
-from .common import c2_notes, graph_for_profile, initial_facts, resolve_profiles, segment_notes
+from .common import c2_notes, graph_for_profile, record_only_notes, initial_facts, resolve_profiles, segment_notes
 from .dag import evaluate_goals
 from .attrs import REL_ATTR_DOMAINS, attr_distribution, ev_in, negate
 from .graph import InfraGraph, is_group_ref, strip_group_prefix
@@ -832,6 +832,7 @@ def analyze_doc_rules(
     if notes is not None:
         notes.extend(segment_notes(base))
         notes.extend(c2_notes(base))
+        notes.extend(record_only_notes(base))
     out: list[VariantResult] = []
     for prof in resolve_profiles(base, notes):
         graph = graph_for_profile(doc, prof, base)

@@ -133,11 +133,13 @@ class Probe:
     expect: str        # down | up | same | unreach | reach
     edit: Callable[[Doc], None]
     note: str = ""
+    # 기준과 변형 모두에 먼저 적용하는 전제 (그 세부가 의미를 가지려면 필요한 구조). 기준 확률도 전제 위에서 잰다
+    setup: Callable[[Doc], None] | None = None
 
 
-def _p(id: str, area: str, detail: str, goal: str, expect: str, note: str = ""):
+def _p(id: str, area: str, detail: str, goal: str, expect: str, note: str = "", setup=None):
     def deco(fn: Callable[[Doc], None]) -> Probe:
-        return Probe(id, area, detail, goal, expect, fn, note)
+        return Probe(id, area, detail, goal, expect, fn, note, setup)
     return deco
 
 
@@ -558,6 +560,145 @@ def _(d: Doc) -> None:
     _gcfg(d, "net-corp", "network.tls_inspection", True)
 
 
+# ---------------------------------------------------------------------- 5차: 읽지 않던 설정 키 정리 (docs/config-keys.md "결과 반영")
+def _brute_setup(d: Doc) -> None:
+    d["relations"].append({"type": "authenticates_to", "from": "u-admin", "to": "svc-web", "privilege": "admin"})
+
+
+def _mfa_setup(d: Doc) -> None:
+    _cfg(d, "dc-01", "auth.mfa", True)
+
+
+def _token_setup(d: Doc) -> None:
+    """관리자가 앱 서비스에 웹 세션을 갖고, DB 서비스 계정이 그 서비스의 관리 권한을 가짐."""
+    d["relations"] += [
+        {"type": "session", "from": "u-admin", "to": "svc-app", "logon": "network", "frequency": "persistent"},
+        {"type": "has_permission", "from": "u-dbsvc", "to": "svc-app", "action": "admin"},
+    ]
+    _drop(d, "session", "u-admin", "app-01")
+
+
+def _nac_setup(d: Doc) -> None:
+    d["attacker_profiles"][0]["start"] = ["group:net-dmz"]
+
+
+def _backup_setup(d: Doc) -> None:
+    d["assets"].append({"id": "ds-backup", "type": "data_store", "role": "backup"})
+    d["relations"] += [
+        {"type": "hosts", "from": "db-01", "to": "ds-backup"},
+        {"type": "contains", "from": "ds-backup", "to": "data-cust", "encrypted": False},
+    ]
+    d["impact_goals"].append({"id": "g-destroy", "harm": "destroy", "condition": {"destroyed": "data-cust"},
+                              "impact": {"level": "high"}})
+
+
+def _ot_setup(d: Doc) -> None:
+    d["assets"].append({"id": "plc-01", "type": "host", "role": "plc", "groups": ["net-app"]})
+    d["relations"].append({"type": "reaches", "from": "group:net-app", "to": "plc-01"})
+    d["impact_goals"].append({"id": "g-ot", "harm": "misuse", "condition": {"misused": "plc-01"},
+                              "impact": {"level": "critical"}})
+
+
+@probe("K01", "키 정리", "관리자 계정 비활성화 (account.enabled: false)", "g-dom", "down")
+def _(d: Doc) -> None:
+    _cfg(d, "u-admin", "account.enabled", False)
+
+
+@probe("K02", "키 정리", "빈 비밀번호 계정 (무차별 대입 대상)", "g-dom", "up", setup=_brute_setup)
+def _(d: Doc) -> None:
+    _cfg(d, "u-admin", "account.password_empty", True)
+
+
+@probe("K03", "키 정리", "설정 파일 속 자격증명 자동 교체", "g-read", "down")
+def _(d: Doc) -> None:
+    _cfg(d, "cred-db", "auth.credential_rotation", "automatic")
+
+
+@probe("K04", "키 정리", "DC 다중 인증을 피싱 방지형으로", "g-dom", "down", setup=_mfa_setup)
+def _(d: Doc) -> None:
+    _cfg(d, "dc-01", "auth.mfa_strength", "phishing_resistant")
+
+
+@probe("K05", "키 정리", "웹 세션 토큰을 기기에 묶음 (토큰 탈취 재사용 방지)", "g-dom", "down", setup=_token_setup)
+def _(d: Doc) -> None:
+    _cfg(d, "svc-app", "auth.token_binding", True)
+
+
+@probe("K06", "키 정리", "웹 서비스 격리·샌드박스", "g-dom", "down")
+def _(d: Doc) -> None:
+    _cfg(d, "svc-web", "host.application_isolation", True)
+
+
+@probe("K07", "키 정리", "권한 상승 확인 절차 엄격", "g-dom", "down")
+def _(d: Doc) -> None:
+    _cfg(d, "web-01", "host.elevation_prompt", "strict")
+
+
+@probe("K08", "키 정리", "권한 상승 확인 절차 꺼짐", "g-dom", "up")
+def _(d: Doc) -> None:
+    _cfg(d, "web-01", "host.elevation_prompt", "disabled")
+
+
+@probe("K09", "키 정리", "시스템 설정 저장소 권한 제한", "g-dom", "down")
+def _(d: Doc) -> None:
+    _cfg(d, "web-01", "host.registry_permissions_restricted", True)
+
+
+@probe("K10", "키 정리", "환경 변수 변경 권한 제한", "g-dom", "down")
+def _(d: Doc) -> None:
+    _cfg(d, "web-01", "host.env_permissions_restricted", True)
+
+
+@probe("K11", "키 정리", "신뢰된 라이브러리만 로드", "g-dom", "down")
+def _(d: Doc) -> None:
+    _cfg(d, "web-01", "host.library_loading_restricted", True)
+
+
+@probe("K12", "키 정리", "서명된 코드만 실행 (서버)", "g-dom", "down")
+def _(d: Doc) -> None:
+    _cfg(d, "web-01", "host.code_signing_enforced", True)
+
+
+@probe("K13", "키 정리", "메일 발신 도메인 인증 (조직)", "g-ws", "down")
+def _(d: Doc) -> None:
+    _ctx(d, "mail.sender_authentication", True)
+
+
+@probe("K14", "키 정리", "단말 임의 소프트웨어 설치 제한", "g-ws", "down")
+def _(d: Doc) -> None:
+    _cfg(d, "ws-01", "host.software_install_restricted", True)
+
+
+@probe("K15", "키 정리", "단말 서명된 코드만 실행", "g-ws", "down")
+def _(d: Doc) -> None:
+    _cfg(d, "ws-01", "host.code_signing_enforced", True)
+
+
+@probe("K16", "키 정리", "포트 단위 접속 통제(NAC) — DMZ에 붙은 공격자 단말", "g-dom", "down", setup=_nac_setup)
+def _(d: Doc) -> None:
+    _gcfg(d, "net-dmz", "network.port_access_control", True)
+
+
+@probe("K17", "키 정리", "변경 불가 백업 사본 → 데이터 파괴 불가", "g-destroy", "unreach", setup=_backup_setup)
+def _(d: Doc) -> None:
+    _cfg(d, "ds-backup", "storage.immutable", True)
+
+
+@probe("K18", "키 정리", "분리 보관 백업 사본", "g-destroy", "down", setup=_backup_setup)
+def _(d: Doc) -> None:
+    _cfg(d, "ds-backup", "storage.offsite", True)
+
+
+@probe("K19", "키 정리", "제어기 운전 모드 잠금", "g-ot", "down", setup=_ot_setup)
+def _(d: Doc) -> None:
+    _cfg(d, "plc-01", "ot.operating_mode_locked", True)
+
+
+@probe("K20", "키 정리", "제어 변수 쓰기 제한", "g-ot", "down", setup=_ot_setup)
+def _(d: Doc) -> None:
+    _cfg(d, "plc-01", "ot.variable_write_restricted", True)
+
+
 # ---------------------------------------------------------------------- 세부 수준 (LoD)
 @probe("L01", "세부 수준", "웹 서버를 L0로 (역할·망만, 서비스 모름)", "g-dom", "reach",
        note="정보가 적어도 동작해야 함 (CLAUDE.md 1장). 확률은 L1보다 낮아도 됨")
@@ -616,6 +757,11 @@ def judge(expect: str, base: float, after: float) -> bool:
 
 def run_probe(p: Probe, base_probs: dict[str, float], rules: list | None = None) -> ProbeResult:
     doc = base_infra()
+    if p.setup is not None:
+        base_doc = base_infra()
+        p.setup(base_doc)
+        base_probs = goal_probs(base_doc, rules)
+        p.setup(doc)
     p.edit(doc)
     res = validate_ir(copy.deepcopy(doc))
     base = base_probs.get(p.goal, 0.0)

@@ -15,6 +15,25 @@ from .model import PRIVILEGE_ORDER, DerivationStep, Fact, obj_confidence, priv_a
 DLP_FACTOR = 0.5
 # 탐지·대응 운영 수준(detection.monitoring)이 반출 출발 자산에 적용되면 곱한다 (탐지되어 반출이 막힐 가능성)
 MONITORING_FACTOR = {"continuous": 0.70, "business_hours": 0.85}
+# 포트 단위 접속 통제(NAC)가 망 구간에 있으면 공격자 단말이 그 망에 붙을 가능성에 곱한다
+NAC_FACTOR = 0.30
+
+
+def expected_factor(graph: InfraGraph, asset_id: str, key: str, factors: dict) -> float:
+    """설정 값 분포(스펙 3.1)에 대한 계수의 기대값. 적지 않았으면 1."""
+    _, dist = graph.config_dist(asset_id, key)
+    if not dist:
+        return 1.0
+    return sum(p * factors.get(v, 1.0) for v, p in dist.items())
+
+
+def group_expected_factor(graph: InfraGraph, group_id: str, key: str, factors: dict) -> float:
+    raw = graph.group_config_raw(group_id, key)
+    if raw is None:
+        return 1.0
+    from .attrs import attr_distribution, config_domain
+
+    return sum(p * factors.get(v, 1.0) for v, p in attr_distribution(raw, config_domain(key)).items())
 
 def best_footholds(facts: set[Fact]) -> dict[str, str]:
     """자산별 현재 최고 foothold 권한 수준을 반환한다."""
@@ -100,7 +119,10 @@ def initial_facts(graph: InfraGraph, profile: dict[str, Any], knowledge: str) ->
         lvl = "none" if asset.get("type") == "external" else init_priv
         f = Fact.foothold(start_id, lvl)
         facts.add(f)
-        derivs[f].append(DerivationStep("INIT", f, (), 1.0, f"시작점 {start_id} ({lvl})"))
+        # 망 구간에 붙은 가상 공격자 단말은 포트 단위 접속 통제(NAC)가 있으면 붙을 가능성이 낮다 (11-30 키 정리)
+        p0 = group_expected_factor(graph, strip_group_prefix(ref), "network.port_access_control", {True: NAC_FACTOR}) \
+            if is_group_ref(ref) else 1.0
+        derivs[f].append(DerivationStep("INIT", f, (), p0, f"시작점 {start_id} ({lvl})"))
         if knowledge == "uninformed":
             kf = Fact.knows(start_id)
             facts.add(kf)
@@ -205,6 +227,19 @@ def segment_notes(graph: InfraGraph) -> list[str]:
         f"망 구간 {', '.join(silent)}: 호스트가 여럿인데 구간 내부 도달 규칙이 없어 구간 안 이동은 분석하지 않음. "
         "서로 닿는다고 가정하려면 그룹에 network.intra_segment_reach: true (확신도는 confidence)"
     ]
+
+
+def record_only_notes(graph: InfraGraph) -> list[str]:
+    """IR에 쓴 기록용 설정 키 안내 (적었지만 결과에 반영되지 않음)."""
+    from ..ir.vocab import RECORD_ONLY
+
+    used: set[str] = set(graph.defaults)
+    for obj in list(graph.groups.values()) + list(graph.assets.values()):
+        used |= set(obj.get("config") or {})
+    keys = sorted(k for k in used if k in RECORD_ONLY)
+    if not keys:
+        return []
+    return [f"기록용 설정 키 {len(keys)}개는 결과에 반영되지 않음 (이유: docs/config-keys.md): {', '.join(keys)}"]
 
 
 def c2_notes(graph: InfraGraph) -> list[str]:

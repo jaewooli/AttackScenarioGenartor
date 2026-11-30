@@ -8,9 +8,17 @@ rules:
       src: { type: asset }
       target: { type: asset, asset_type: service }
       actor: { type: identity }
+      host: { type: asset, asset_type: host }
     when:
-      - reaches: { from: $src, to: $target }
       - relation: { type: authenticates_to, from: $actor, to: $target }
+      # 11-30: 호스트에서 도는 서비스는 서비스 자체가 아니라 실행 호스트의 포트로 닿는다 (전에는 이 경우 발동하지 않았음)
+      - any:
+          - all:
+              - not: { relation: { type: runs, to: $target } }
+              - reaches: { from: $src, to: $target }
+          - all:
+              - relation: { type: runs, from: $host, to: $target }
+              - reaches: { from: $src, to: $host, port: $target.port, protocol: $target.protocol }
     requires:
       - foothold($src, none)
       - knows($target)
@@ -26,6 +34,11 @@ rules:
           factor: 0.10
         - when: { config: [$target, auth.password_policy, strong] }
           factor: 0.40
+        # 11-30 키 정리
+        - when: { config: [$actor, account.password_empty, true] }
+          factor: 4.00
+        - when: { config: [$actor, account.enabled, false] }
+          factor: 0.05
 
   - id: R13
     name: "내부 이름 해석 스푸핑·중간자 자격증명 획득"
@@ -83,6 +96,13 @@ rules:
           factor: 0.70
         - when: { config: [$ws, network.tls_inspection, true] }
           factor: 0.85
+        # 11-30 키 정리: 발신 위조 차단, 서명된 코드만 실행, 임의 설치 제한
+        - when: { config: [$ws, mail.sender_authentication, true] }
+          factor: 0.80
+        - when: { config: [$ws, host.code_signing_enforced, true] }
+          factor: 0.80
+        - when: { config: [$ws, host.software_install_restricted, true] }
+          factor: 0.90
         - when: { config: [$ws, host.behavior_prevention, true] }
           factor: 0.75
         # 탐지·대응 근사 (EBIOS RM 기본 행동 가능성의 '탐지·대응 능력'. 시간 모델 없이 '탐지되어 그 단계가 막힐 가능성')
@@ -181,6 +201,8 @@ rules:
           factor: 0.60
         - when: { config: [$host, host.exploit_protection, true] }
           factor: 0.70
+        - when: { any: [ { config: [$svc, host.application_isolation, true] }, { config: [$host, host.application_isolation, true] } ] }
+          factor: 0.75
         - when: { config: [$host, network.intrusion_prevention, true] }
           factor: 0.75
 
@@ -260,6 +282,8 @@ rules:
           factor: 0.60
         - when: { config: [$host, host.exploit_protection, true] }
           factor: 0.70
+        - when: { config: [$host, host.application_isolation, true] }
+          factor: 0.75
         - when: { config: [$host, network.intrusion_prevention, true] }
           factor: 0.75
 

@@ -21,6 +21,8 @@ class ConfigKey:
     values: tuple[str, ...] = ()      # enum/set 허용값
     applies_to: tuple[str, ...] = ()
     description: str = ""
+    # 결과에 반영하지 않는 기록용 키면 그 이유. 빈 문자열이면 규칙이나 엔진이 읽어야 한다 (tests/test_vocab_effect.py)
+    record_only: str = ""
 
     def check(self, value: Any) -> str | None:
         """값이 형식에 맞지 않으면 오류 메시지를 돌려준다. None 값(모름)은 허용."""
@@ -53,6 +55,38 @@ def _b(applies: tuple[str, ...], desc: str) -> ConfigKey:
 def _e(values: tuple[str, ...], applies: tuple[str, ...], desc: str) -> ConfigKey:
     return ConfigKey("enum", values, applies, desc)
 
+
+# 규칙 파일이 아니라 엔진 코드가 직접 읽는 키 (반출 경로, 도달성, 시작 상태, 목표 판정)
+ENGINE_KEYS: dict[str, str] = {
+    "network.dlp": "common.egress_path (반출 경로)",
+    "detection.monitoring": "common.egress_path (반출 경로), 규칙 계수",
+    "network.intra_segment_reach": "graph.can_reach (같은 구간 도달 가정)",
+    "network.port_access_control": "common.initial_facts (망 구간 공격자 단말이 붙을 가능성)",
+    "storage.immutable": "dag 목표 판정 (destroyed: 보호된 사본이 남음)",
+    "storage.offsite": "dag 목표 판정 (destroyed: 분리 보관 사본)",
+    "ot.operating_mode_locked": "dag 목표 판정 (제어기 중단·오용)",
+    "ot.variable_write_restricted": "dag 목표 판정 (제어기 중단·오용)",
+}
+
+# 기록용 키: IR에 적을 수 있고 참조 문서 대조(완화책·기법)에는 쓰이지만, 지금 모델에서는 결과에 반영할 수단이 없다.
+# 분석 시 이 키를 쓰면 안내 문구가 나온다. 이유가 사라지면(모델이 생기면) 규칙이 읽게 하고 여기서 뺀다
+RECORD_ONLY: dict[str, str] = {
+    "account.kerberos_preauth": "AD 계정 속성 기반 경로는 샘플·규칙에 넣지 않기로 결정 (11-30, CLAUDE.md 5장)",
+    "account.service_principal": "AD 계정 속성 기반 경로는 샘플·규칙에 넣지 않기로 결정 (11-30, CLAUDE.md 5장)",
+    "container.service_account_token": "컨테이너 플랫폼 API(쿠버네티스 등) 권한 모델이 없음",
+    "directory.hardening": "정책 묶음 수준이라 효과가 host.os_hardening 등 개별 키와 겹침 (이중 계산 방지)",
+    "host.boot_integrity": "지속(재부팅 후 유지)은 단조성 가정으로 대신함",
+    "host.firewall": "효과는 reaches로 적는 것이 원칙 (이중 계산 방지)",
+    "host.removable_media_restricted": "물리 매체 진입 경로 모델 없음",
+    "host.session_lock": "물리 접근 경로 모델 없음",
+    "logging.audit": "사후 조사용. 탐지 근사는 detection.monitoring·logging.centralized로",
+    "network.ddos_protection": "대량 트래픽 서비스 거부 모델 없음 (중단 목표는 거점 장악으로 판정)",
+    "network.trusted_dns": "DNS 위조 경로 모델 없음",
+    "org.attack_surface_management": "공격 전 정찰은 knowledge 변형(informed/uninformed)으로 대신함",
+    "org.threat_intel": "탐지 성숙도 요소. 효과는 detection.monitoring 값으로 적음",
+    "org.vulnerability_scanning": "절차 키. 효과는 결과 값(host.patch_currency, vuln.*)으로 적음",
+    "transport.certificate_pinning": "암호화 구간 중간자 모델 없음 (스니핑은 transport.encryption: none만)",
+}
 
 CONFIG_KEYS: dict[str, ConfigKey] = {
     # ---- 인증
@@ -162,6 +196,18 @@ CONFIG_KEYS: dict[str, ConfigKey] = {
 }
 
 
+for _k, _why in RECORD_ONLY.items():
+    CONFIG_KEYS[_k] = ConfigKey(CONFIG_KEYS[_k].kind, CONFIG_KEYS[_k].values, CONFIG_KEYS[_k].applies_to,
+                                CONFIG_KEYS[_k].description, _why)
+
+
+def rule_read_keys() -> set[str]:
+    """규칙 파일이 읽는 키 (지연 import: 규칙 로더가 이 모듈을 쓴다)."""
+    from ..rules.loader import load_rules
+
+    return set(load_rules().referenced_configs)
+
+
 def render_markdown() -> str:
     lines = [
         "# 설정 키 사전",
@@ -173,9 +219,13 @@ def render_markdown() -> str:
         "",
         "YAML 주의: 따옴표 없는 `on`/`off`/`yes`/`no`는 참/거짓으로 읽힌다. 그래서 허용값에 이 단어들을 쓰지 않는다.",
         "",
-        "| 키 | 값 | 붙일 수 있는 곳 | 의미 |",
-        "|---|---|---|---|",
+        "\"결과 반영\" 칸: **규칙**(공격 단계 규칙이 읽음), **엔진**(도달성·시작 상태·목표 판정 코드가 읽음), "
+        "**기록용**(적을 수 있지만 지금 모델에서는 결과가 바뀌지 않음, 이유 표시). 기록용 키를 쓰면 분석 시 안내 문구가 나온다.",
+        "",
+        "| 키 | 값 | 붙일 수 있는 곳 | 의미 | 결과 반영 |",
+        "|---|---|---|---|---|",
     ]
+    by_rule = rule_read_keys()
     for key, spec in CONFIG_KEYS.items():
         if spec.kind == "bool":
             values = "true / false"
@@ -183,5 +233,9 @@ def render_markdown() -> str:
             values = " / ".join(spec.values)
         else:
             values = "목록: " + ", ".join(spec.values)
-        lines.append(f"| `{key}` | {values} | {', '.join(spec.applies_to)} | {spec.description} |")
+        if spec.record_only:
+            effect = f"기록용: {spec.record_only}"
+        else:
+            effect = " + ".join(x for x, ok in (("규칙", key in by_rule), ("엔진", key in ENGINE_KEYS)) if ok) or "?"
+        lines.append(f"| `{key}` | {values} | {', '.join(spec.applies_to)} | {spec.description} | {effect} |")
     return "\n".join(lines)
