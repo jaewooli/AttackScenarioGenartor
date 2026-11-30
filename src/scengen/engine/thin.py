@@ -11,14 +11,13 @@ from collections import defaultdict
 from typing import Any
 
 from ..ir.validate import profile_variants
-from .goals import generate_auto_goals
+from .common import best_footholds, foothold_fact_for, initial_facts, resolve_profiles
+from .dag import evaluate_goals
 from .graph import InfraGraph, is_group_ref, strip_group_prefix
 from .model import (
     CAPABILITY_FACTOR,
-    PRIVILEGE_ORDER,
     DerivationStep,
     Fact,
-    GoalOutcome,
     VariantResult,
     obj_confidence,
     priv_at_least,
@@ -31,28 +30,6 @@ FREQUENCY_PROB: dict[str, float] = {
     "occasional": 0.30,
     "unknown": 0.40,
 }
-
-
-def _best_footholds(facts: set[Fact]) -> dict[str, str]:
-    """자산별 현재 최고 foothold 권한 수준을 반환한다."""
-    best: dict[str, str] = {}
-    for f in facts:
-        if f.kind != "foothold":
-            continue
-        asset, lvl = f.args
-        if asset not in best or PRIVILEGE_ORDER[lvl] > PRIVILEGE_ORDER[best[asset]]:
-            best[asset] = lvl
-    return best
-
-
-def _foothold_fact_for(facts: set[Fact], asset: str, min_level: str) -> Fact | None:
-    """min_level 이상인 foothold 사실 중 가장 높은 것을 반환한다."""
-    best_lvl: str | None = None
-    for f in facts:
-        if f.kind == "foothold" and f.args[0] == asset and priv_at_least(f.args[1], min_level):
-            if best_lvl is None or PRIVILEGE_ORDER[f.args[1]] > PRIVILEGE_ORDER[best_lvl]:
-                best_lvl = f.args[1]
-    return Fact.foothold(asset, best_lvl) if best_lvl else None
 
 
 def _know_prem(facts: set[Fact], knowledge: str, target: str) -> tuple[Fact, ...] | None:
@@ -115,57 +92,6 @@ def _lpe_prob(graph: InfraGraph, host_id: str, capability: str) -> float:
     return round(min(0.90, max(0.04, base * cap)), 4)
 
 
-def _initial_facts(graph: InfraGraph, profile: dict[str, Any], knowledge: str) -> tuple[set[Fact], dict[Fact, list[DerivationStep]]]:
-    facts: set[Fact] = set()
-    derivs: dict[Fact, list[DerivationStep]] = defaultdict(list)
-
-    init_priv = profile.get("initial_privilege", "none")
-    for start_id in profile.get("start") or []:
-        asset = graph.assets.get(start_id)
-        if not asset:
-            continue
-        lvl = "none" if asset.get("type") == "external" else init_priv
-        f = Fact.foothold(start_id, lvl)
-        facts.add(f)
-        derivs[f].append(DerivationStep("INIT", f, (), 1.0, f"시작점 {start_id} ({lvl})"))
-        if knowledge == "uninformed":
-            kf = Fact.knows(start_id)
-            facts.add(kf)
-            derivs[kf].append(DerivationStep("INIT", kf, (), 1.0, "시작점 인지"))
-
-        # 내부자 시작 단말의 session에 연결된 주체가 있으면 acts_as 추가 (attacker-state.md 4장)
-        if lvl != "none":
-            for r in graph.by_type.get("session", []):
-                if r["to"] == start_id:
-                    ident = graph.assets.get(r["from"])
-                    if ident and ident.get("type") == "identity" and ident.get("kind") != "group":
-                        af = Fact.acts_as(r["from"])
-                        facts.add(af)
-                        derivs[af].append(
-                            DerivationStep("INIT_SESSION", af, (f,), obj_confidence(r), f"{start_id} 초기 세션")
-                        )
-
-    # context.known_state 반영
-    for item in graph.context.get("known_state") or []:
-        prob = float(item.get("probability", 1.0))
-        fact_dict = item.get("fact") or {}
-        for k, v in fact_dict.items():
-            f: Fact | None = None
-            if k == "exfiltrated":
-                f = Fact.data_access(str(v), "read")
-            elif k == "acts_as":
-                f = Fact.acts_as(str(v))
-            elif k == "has_credential":
-                f = Fact.has_credential(str(v))
-            elif k == "controls":
-                f = Fact.controls(strip_group_prefix(str(v)))
-            if f:
-                facts.add(f)
-                derivs[f].append(DerivationStep("KNOWN_STATE", f, (), prob, item.get("evidence", "known_state")))
-
-    return facts, derivs
-
-
 def _is_denied(graph: InfraGraph, actor_id: str, target_id: str, action: str) -> bool:
     for r in graph.by_type.get("has_permission", []):
         if r.get("effect") != "deny":
@@ -188,7 +114,7 @@ def run_variant(
 ) -> VariantResult:
     """단일 (profile, knowledge, egress) 변형에 대해 R1~R11을 고정점까지 실행한다."""
     capability = profile.get("capability", "medium")
-    facts, derivs = _initial_facts(graph, profile, knowledge)
+    facts, derivs = initial_facts(graph, profile, knowledge)
     seen_steps: set[tuple[str, Fact, tuple[Fact, ...]]] = set()
 
     def add_step(rule_id: str, conclusion: Fact, premises: tuple[Fact, ...], prob: float, note: str = "") -> bool:
@@ -215,7 +141,7 @@ def run_variant(
     changed = True
     while changed:
         changed = False
-        best_fh = _best_footholds(facts)
+        best_fh = best_footholds(facts)
 
         # ---- 발견 규칙 (uninformed 변형 전용) ----
         if knowledge == "uninformed":
@@ -377,14 +303,14 @@ def run_variant(
         for r in graph.by_type.get("runs", []):
             if "as" not in r:
                 continue
-            fh = _foothold_fact_for(facts, r["from"], "admin")
+            fh = foothold_fact_for(facts, r["from"], "admin")
             if fh:
                 if add_step("R4", Fact.acts_as(r["as"]), (fh,), obj_confidence(r), f"{r['from']} 실행 계정 {r['as']}"):
                     changed = True
 
         # ---- R5: 로그인 세션 (foothold(admin) + session -> acts_as) ----
         for r in graph.by_type.get("session", []):
-            fh = _foothold_fact_for(facts, r["to"], "admin")
+            fh = foothold_fact_for(facts, r["to"], "admin")
             if not fh:
                 continue
             ident = graph.assets.get(r["from"])
@@ -396,7 +322,7 @@ def run_variant(
 
         # ---- R6: 보관된 자격증명 (foothold(admin) + stores -> has_credential) ----
         for r in graph.by_type.get("stores", []):
-            fh = _foothold_fact_for(facts, r["from"], "admin")
+            fh = foothold_fact_for(facts, r["from"], "admin")
             if fh:
                 tgt = graph.assets.get(r["to"])
                 if tgt and tgt.get("type") == "credential":
@@ -417,7 +343,7 @@ def run_variant(
         for r in graph.by_type.get("manages", []):
             if not is_group_ref(r["to"]):
                 continue
-            fh = _foothold_fact_for(facts, r["from"], "admin")
+            fh = foothold_fact_for(facts, r["from"], "admin")
             if fh:
                 gid = strip_group_prefix(r["to"])
                 if add_step("R8", Fact.controls(gid), (fh,), obj_confidence(r), f"{r['from']} → group:{gid}"):
@@ -458,7 +384,7 @@ def run_variant(
             store_id, data_id = r["from"], r["to"]
             holders = [store_id] + [h for h, _ in hosted_by.get(store_id, [])]
             for hid in holders:
-                fh = _foothold_fact_for(facts, hid, "admin")
+                fh = foothold_fact_for(facts, hid, "admin")
                 if not fh:
                     continue
                 if r.get("encrypted") and r.get("key_ref"):
@@ -518,7 +444,7 @@ def run_variant(
         for r in graph.by_type.get("manages", []):
             if is_group_ref(r["to"]):
                 continue
-            fh = _foothold_fact_for(facts, r["from"], "admin")
+            fh = foothold_fact_for(facts, r["from"], "admin")
             if not fh:
                 continue
             for tid in graph.expand_ref_assets(r["to"]):
@@ -527,7 +453,7 @@ def run_variant(
                     if add_step("R11", Fact.foothold(tid, "admin"), (fh,) + kp, obj_confidence(r), f"{r['from']} manages {tid}"):
                         changed = True
 
-    goals = _evaluate_goals(graph, facts, derivs, egress)
+    goals, dag = evaluate_goals(graph, facts, derivs, egress)
     return VariantResult(
         profile_id=profile.get("id", "default"),
         knowledge=knowledge,
@@ -535,253 +461,8 @@ def run_variant(
         facts=facts,
         derivations=dict(derivs),
         goals=goals,
+        dag=dag,
     )
-
-
-def _egress_prob(graph: InfraGraph, facts: set[Fact], data_id: str, egress: str) -> tuple[bool, float]:
-    """data_id를 외부로 반출할 수 있는지(assumed_open vs from_ir) 판정한다."""
-    if Fact.data_access(data_id, "read") not in facts:
-        return False, 0.0
-    if egress == "assumed_open":
-        return True, 1.0
-
-    # from_ir: 데이터를 읽을 수 있는 저장소/호스트(또는 거점이 있는 자산) 중 external로 나가는 경로 확인
-    best_fh = _best_footholds(facts)
-    best_p = 0.0
-    # 1) 데이터를 담은 저장소/호스트에서 직접 external로 나가는 경우
-    for cr in graph.by_type.get("contains", []):
-        if cr["to"] != data_id:
-            continue
-        store_id = cr["from"]
-        candidates = [store_id] + [r["from"] for r in graph.by_type.get("hosts", []) if r["to"] == store_id]
-        for cid in candidates:
-            for m in graph.has_egress_to_external(cid):
-                best_p = max(best_p, m.confidence)
-    # 2) 또는 공격자가 확보한 거점(user 이상) 중 external로 나가는 경로가 있는 경우
-    if best_p == 0.0:
-        for aid, lvl in best_fh.items():
-            if priv_at_least(lvl, "user"):
-                for m in graph.has_egress_to_external(aid):
-                    best_p = max(best_p, m.confidence)
-    return (best_p > 0.0), best_p
-
-
-class _ProbTable:
-    """유도 그래프 위의 사실 확률 표 (WBS 3.3 전까지의 임시 계산, 다항 시간).
-
-    이전 구현은 모든 단순 경로를 재귀로 따라가서 순환이 많은 그래프에서 지수 시간이 걸렸다
-    (GOAD 도메인 장악 목표에서 끝나지 않음). 여기서는:
-    1. 순위(rank) = 사실의 최단 유도 깊이. 전제가 없는 단계로 유도되면 0.
-    2. 순위가 낮은 순서로, 전제가 모두 자기보다 낮은 순위인 단계만 써서
-       P(f) = 1 − Π(1 − p_step × Π P(전제))  (AND=곱, OR=noisy-OR).
-    순환은 원천적으로 배제되지만, 더 깊은 우회 경로가 주는 확률은 일부 빠진다 (하한 쪽 근사).
-    """
-
-    def __init__(self, derivs: dict[Fact, list[DerivationStep]]) -> None:
-        rank: dict[Fact, int] = {}
-        changed = True
-        while changed:
-            changed = False
-            for fact, steps in derivs.items():
-                for step in steps:
-                    if any(pr not in rank for pr in step.premises):
-                        continue
-                    cand = 1 + max((rank[pr] for pr in step.premises), default=-1)
-                    if cand < rank.get(fact, cand + 1):
-                        rank[fact] = cand
-                        changed = True
-        self.rank = rank
-        self.prob: dict[Fact, float] = {}
-        self.best: dict[Fact, DerivationStep] = {}
-        for fact in sorted(rank, key=lambda f: (rank[f], str(f))):
-            fail_all = 1.0
-            best_val = -1.0
-            for step in derivs.get(fact, []):
-                if any(rank.get(pr, rank[fact]) >= rank[fact] for pr in step.premises):
-                    continue
-                v = step.prob
-                for pr in step.premises:
-                    v *= self.prob[pr]
-                fail_all *= max(0.0, 1.0 - v)
-                if v > best_val:
-                    best_val, self.best[fact] = v, step
-            self.prob[fact] = 1.0 - fail_all
-
-
-_PROB_CACHE: dict[int, tuple[dict[Fact, list[DerivationStep]], _ProbTable]] = {}
-
-
-def _prob_table(derivs: dict[Fact, list[DerivationStep]]) -> _ProbTable:
-    hit = _PROB_CACHE.get(id(derivs))
-    if hit is not None and hit[0] is derivs:
-        return hit[1]
-    table = _ProbTable(derivs)
-    _PROB_CACHE.clear()  # 변형 하나씩 처리하므로 최근 것 하나만 둔다
-    _PROB_CACHE[id(derivs)] = (derivs, table)
-    return table
-
-
-def _fact_prob(fact: Fact, derivs: dict[Fact, list[DerivationStep]]) -> float:
-    """사실의 확률 (AND=곱, OR=noisy-OR, 순환 배제). 계산 방식은 _ProbTable 참고."""
-    return round(_prob_table(derivs).prob.get(fact, 0.0), 4)
-
-
-def _sample_path(fact: Fact, derivs: dict[Fact, list[DerivationStep]]) -> list[DerivationStep]:
-    """확률 기여가 가장 큰 단계를 따라 내려간 대표 경로 (공유 하위 단계는 한 번만)."""
-    table = _prob_table(derivs)
-    path: list[DerivationStep] = []
-    seen: set[Fact] = set()
-
-    def walk(f: Fact) -> None:
-        if f in seen or f not in table.best:
-            return
-        seen.add(f)
-        step = table.best[f]
-        for pr in step.premises:
-            walk(pr)
-        path.append(step)
-
-    walk(fact)
-    return path
-
-
-def _eval_condition(
-    cond: dict[str, Any],
-    graph: InfraGraph,
-    facts: set[Fact],
-    derivs: dict[Fact, list[DerivationStep]],
-    egress: str,
-) -> tuple[bool, float, list[list[DerivationStep]]]:
-    if "all" in cond:
-        probs: list[float] = []
-        paths: list[list[DerivationStep]] = []
-        for sub in cond["all"]:
-            ok, p, sp = _eval_condition(sub, graph, facts, derivs, egress)
-            if not ok:
-                return False, 0.0, []
-            probs.append(p)
-            paths.extend(sp)
-        total_p = 1.0
-        for p in probs:
-            total_p *= p
-        return True, round(total_p, 4), paths
-
-    if "any" in cond:
-        fail_all = 1.0
-        any_ok = False
-        paths = []
-        for sub in cond["any"]:
-            ok, p, sp = _eval_condition(sub, graph, facts, derivs, egress)
-            if ok:
-                any_ok = True
-                fail_all *= max(0.0, 1.0 - p)
-                paths.extend(sp)
-        return any_ok, round(1.0 - fail_all, 4) if any_ok else 0.0, paths
-
-    if "exfiltrated" in cond:
-        did = cond["exfiltrated"]
-        eg_ok, eg_p = _egress_prob(graph, facts, did, egress)
-        if not eg_ok:
-            return False, 0.0, []
-        f = Fact.data_access(did, "read")
-        fp = _fact_prob(f, derivs)
-        return True, round(fp * eg_p, 4), [_sample_path(f, derivs)]
-
-    if "read" in cond:
-        f = Fact.data_access(cond["read"], "read")
-        ok = f in facts
-        return ok, _fact_prob(f, derivs) if ok else 0.0, [_sample_path(f, derivs)] if ok else []
-
-    if "tampered" in cond or "destroyed" in cond:
-        did = cond.get("tampered") or cond.get("destroyed")
-        f = Fact.data_access(str(did), "write")
-        ok = f in facts
-        return ok, _fact_prob(f, derivs) if ok else 0.0, [_sample_path(f, derivs)] if ok else []
-
-    if "disrupted" in cond:
-        biz_id = cond["disrupted"]
-        deps = [r["to"] for r in graph.by_type.get("depends_on", []) if r["from"] == biz_id]
-        # 직접 거점 또는 의존 자산 중 하나의 admin 이상 거점
-        candidates = [biz_id] + deps
-        fail_all = 1.0
-        any_ok = False
-        paths: list[list[DerivationStep]] = []
-        for cid in candidates:
-            # 호스트 또는 해당 서비스를 실행하는 호스트의 admin 거점 확인
-            check_ids = [cid] + [r["from"] for r in graph.by_type.get("runs", []) if r["to"] == cid]
-            for hid in check_ids:
-                fh = _foothold_fact_for(facts, hid, "admin")
-                if fh:
-                    any_ok = True
-                    p = _fact_prob(fh, derivs)
-                    fail_all *= max(0.0, 1.0 - p)
-                    paths.append(_sample_path(fh, derivs))
-        return any_ok, round(1.0 - fail_all, 4) if any_ok else 0.0, paths
-
-    if "acts_as" in cond:
-        f = Fact.acts_as(cond["acts_as"])
-        ok = f in facts
-        return ok, _fact_prob(f, derivs) if ok else 0.0, [_sample_path(f, derivs)] if ok else []
-
-    if "has_credential" in cond:
-        f = Fact.has_credential(cond["has_credential"])
-        ok = f in facts
-        return ok, _fact_prob(f, derivs) if ok else 0.0, [_sample_path(f, derivs)] if ok else []
-
-    if "controls" in cond:
-        gid = strip_group_prefix(cond["controls"])
-        f = Fact.controls(gid)
-        ok = f in facts
-        return ok, _fact_prob(f, derivs) if ok else 0.0, [_sample_path(f, derivs)] if ok else []
-
-    return False, 0.0, []
-
-
-def _evaluate_goals(
-    graph: InfraGraph,
-    facts: set[Fact],
-    derivs: dict[Fact, list[DerivationStep]],
-    egress: str,
-) -> list[GoalOutcome]:
-    raw_goals = graph.doc.get("impact_goals") or generate_auto_goals(graph)
-    outcomes: list[GoalOutcome] = []
-    for g in raw_goals:
-        ok, p, paths = _eval_condition(g["condition"], graph, facts, derivs, egress)
-        imp = g.get("impact") or {}
-        lvl = imp.get("level", "medium")
-        outcomes.append(GoalOutcome(
-            goal_id=g["id"],
-            harm=g["harm"],
-            achieved=ok,
-            impact_level=lvl,
-            prob=p,
-            paths=paths,
-        ))
-    return outcomes
-
-
-def resolve_profiles(graph: InfraGraph) -> list[dict[str, Any]]:
-    """IR의 attacker_profiles, 없으면 자동 후보(외부 노드 또는 내부 단말)를 돌려준다."""
-    profiles = graph.doc.get("attacker_profiles")
-    if not profiles:
-        ext_ids = [aid for aid, a in graph.assets.items() if a.get("type") == "external"]
-        if ext_ids:
-            profiles = [{"id": "external", "start": ext_ids, "capability": "medium"}]
-        else:
-            # 외부 노드가 없는 내부 랩/망 IR: 워크스테이션·점프호스트·첫 호스트를 자동 후보로 제안
-            ws_ids = [
-                aid for aid, a in graph.assets.items()
-                if a.get("type") == "host" and a.get("role") in ("workstation", "jump_host")
-            ]
-            if not ws_ids:
-                ws_ids = [aid for aid, a in graph.assets.items() if a.get("type") == "host"][:1]
-            profiles = [{
-                "id": "insider-auto",
-                "start": ws_ids,
-                "initial_privilege": "user",
-                "capability": "medium",
-            }]
-    return list(profiles)
 
 
 def analyze_doc(doc: dict[str, Any]) -> list[VariantResult]:

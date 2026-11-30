@@ -166,13 +166,15 @@ rules:
 
 
 def test_reproducible_across_hash_seeds():
-    """사실·유도 단계 순서가 PYTHONHASHSEED에 따라 달라지지 않는다 (재현성)."""
+    """사실·유도 단계 순서, 목표 DAG·확률·대표 경로가 PYTHONHASHSEED에 따라 달라지지 않는다 (재현성)."""
     script = (
         "from scengen.ir import load_ir\n"
         "from scengen.engine.rule_eval import analyze_doc_rules\n"
-        f"for v in analyze_doc_rules(load_ir({str(SAMPLES / 'goad-infra.ir.yaml')!r})):\n"
+        f"for p in ({str(SAMPLES / 'goad-infra.ir.yaml')!r}, {str(SAMPLES / 'shop-hybrid.ir.yaml')!r}):\n"
+        "  for v in analyze_doc_rules(load_ir(p)):\n"
         "    for f, steps in sorted(v.derivations.items(), key=lambda kv: str(kv[0])):\n"
         "        print(f, [(s.rule_id, tuple(map(str, s.premises)), s.prob) for s in steps])\n"
+        "    print(v.dag.stats(), [(g.goal_id, g.prob, [[str(s.conclusion) for s in x] for x in g.paths]) for g in v.goals])\n"
     )
     outs = []
     for seed in ("1", "2"):

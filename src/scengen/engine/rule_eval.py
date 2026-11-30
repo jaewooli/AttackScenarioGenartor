@@ -25,6 +25,8 @@ from typing import Any, Iterator
 
 from ..ir.validate import profile_variants
 from ..rules.loader import RULES_DIR, WHEN_CLAUSES, load_rules
+from .common import initial_facts, resolve_profiles
+from .dag import evaluate_goals
 from .graph import InfraGraph, is_group_ref, strip_group_prefix
 from .model import CAPABILITY_FACTOR, PRIVILEGE_ORDER, DerivationStep, Fact, VariantResult, obj_confidence, priv_at_least, unwrap_attr
 
@@ -197,27 +199,43 @@ class RuleEvaluator:
         self.cap = CAPABILITY_FACTOR.get(capability, CAPABILITY_FACTOR["medium"])
         self.knowledge = knowledge
         self.facts: set[Fact] = set()
-        self._sorted_facts: list[Fact] = []
+        self._facts_by_kind: dict[str, list[Fact]] = {}
+        self._pending: list[tuple[CompiledRule, list[FactPattern], Bind]] = []
+        self._top_level: dict[str, int] = {}
+        self._semi_naive = True
         self._direct_groups: dict[str, set[str]] = {
             aid: set(a.get("groups") or []) for aid, a in graph.assets.items()
         }
 
     # ------------------------------------------------------------------ 실행
     def run(
-        self, facts: set[Fact], derivs: dict[Fact, list[DerivationStep]]
+        self, facts: set[Fact], derivs: dict[Fact, list[DerivationStep]], semi_naive: bool = True
     ) -> tuple[set[Fact], dict[Fact, list[DerivationStep]]]:
+        """고정점까지 실행한다.
+
+        semi-naive(기본): 두 번째 반복부터는 직전 반복에서 새로 생긴 사실(delta)을 전제로 하나 이상 쓰는
+        바인딩만 when 절을 평가한다. when 절은 IR만 읽으므로 옛 사실만 쓰는 바인딩은 결과가 같다.
+        uninformed에서 `knows` 전제만 모자랐던 바인딩은 보류 목록에 두고 매 반복 다시 맞춰 본다.
+        `semi_naive=False`는 매번 전부 다시 평가하는 기준 구현 (테스트에서 결과 일치 확인용).
+        """
         self.facts = set(facts)
         derivs = defaultdict(list, {k: list(v) for k, v in derivs.items()})
         index: dict[tuple[str, Fact, tuple[Fact, ...]], int] = {}
         active = [r for r in self.rules if r.category != "discovery" or self.knowledge == "uninformed"]
+        self._pending = []
+        self._semi_naive = semi_naive
+        delta: set[Fact] | None = None
 
         changed = True
         while changed:
             changed = False
-            self._sorted_facts = sorted(self.facts, key=str)
+            self._index_facts()
             new_steps: list[DerivationStep] = []
+            if semi_naive and delta is not None:
+                new_steps.extend(self._retry_pending())
             for rule in active:
-                new_steps.extend(self._apply(rule))
+                new_steps.extend(self._apply(rule, delta if semi_naive else None))
+            delta = set()
             for step in new_steps:
                 key = (step.rule_id, step.conclusion, step.premises)
                 if key in index:
@@ -231,10 +249,48 @@ class RuleEvaluator:
                 derivs[step.conclusion].append(step)
                 if step.conclusion not in self.facts:
                     self.facts.add(step.conclusion)
+                    delta.add(step.conclusion)
                     changed = True
+        self._pending = []
         return self.facts, dict(derivs)
 
-    def _apply(self, rule: CompiledRule) -> Iterator[DerivationStep]:
+    def _index_facts(self) -> None:
+        """반복 시작 시점의 사실 스냅숏을 종류별로 정렬해 둔다 (같은 반복에서 생긴 사실은 다음 반복부터 보인다)."""
+        by_kind: dict[str, list[Fact]] = defaultdict(list)
+        top: dict[str, int] = {}
+        for f in sorted(self.facts, key=str):
+            by_kind[f.kind].append(f)
+            if f.kind == "foothold":
+                top[f.args[0]] = max(top.get(f.args[0], -1), PRIVILEGE_ORDER[f.args[1]])
+        self._facts_by_kind = by_kind
+        self._top_level = top
+
+    def _match_knows(self, rule: CompiledRule, knows_pats: list[FactPattern], b: Bind) -> Bind | None:
+        fb = b
+        for kp in knows_pats:
+            matched = next(iter(self._match_fact(rule, kp, fb)), None)
+            if matched is None:
+                return None
+            fb = matched
+        return fb
+
+    def _retry_pending(self) -> Iterator[DerivationStep]:
+        """knows 전제만 모자랐던 바인딩을 다시 맞춘다. 맞으면 단계를 만들고 목록에서 뺀다."""
+        keep: list[tuple[CompiledRule, list[FactPattern], Bind]] = []
+        for rule, knows_pats, wb in self._pending:
+            if any(
+                p.kind == "foothold" and PRIVILEGE_ORDER[p.args[1]] < self._top_level.get(p.args[0], -1)
+                for p in wb.premises
+            ):
+                continue  # 더 높은 거점이 생겨 기준 구현이라면 이 바인딩을 더는 만들지 않는다 (그 바인딩은 따로 평가됨)
+            fb = self._match_knows(rule, knows_pats, wb)
+            if fb is None:
+                keep.append((rule, knows_pats, wb))
+            else:
+                yield from self._emit(rule, fb)
+        self._pending = keep
+
+    def _apply(self, rule: CompiledRule, delta: set[Fact] | None = None) -> Iterator[DerivationStep]:
         knows_pats: list[FactPattern] = []
         binds: list[Bind] = [Bind()]
         for req in rule.requires:
@@ -246,18 +302,17 @@ class RuleEvaluator:
             if not binds:
                 return
 
+        need_knows = self.knowledge == "uninformed" and bool(knows_pats)
         for b in binds:
+            if delta is not None and not any(p in delta for p in b.premises):
+                continue  # 이전 반복에서 이미 평가한 바인딩
             for wb in self._solve(rule, list(rule.when), b):
-                fb = wb
-                if self.knowledge == "uninformed":
-                    ok = True
-                    for kp in knows_pats:
-                        matched = list(self._match_fact(rule, kp, fb))
-                        if not matched:
-                            ok = False
-                            break
-                        fb = matched[0]
-                    if not ok:
+                fb: Bind | None = wb
+                if need_knows:
+                    fb = self._match_knows(rule, knows_pats, wb)
+                    if fb is None:
+                        if delta is not None or self._semi_naive:
+                            self._pending.append((rule, knows_pats, wb))
                         continue
                 yield from self._emit(rule, fb)
 
@@ -286,8 +341,8 @@ class RuleEvaluator:
             a_expr, min_lvl_expr = pat.args
             min_lvl = str(self._value(min_lvl_expr, b) or "none")
             best: dict[str, Fact] = {}
-            for f in self._sorted_facts:
-                if f.kind != "foothold" or not priv_at_least(f.args[1], min_lvl):
+            for f in self._facts_by_kind.get("foothold", ()):
+                if not priv_at_least(f.args[1], min_lvl):
                     continue
                 cur = best.get(f.args[0])
                 if cur is None or PRIVILEGE_ORDER[f.args[1]] > PRIVILEGE_ORDER[cur.args[1]]:
@@ -298,8 +353,8 @@ class RuleEvaluator:
                     yield nb.with_premise(f)
             return
 
-        for f in self._sorted_facts:
-            if f.kind != pat.kind or len(f.args) != len(pat.args):
+        for f in self._facts_by_kind.get(pat.kind, ()):
+            if len(f.args) != len(pat.args):
                 continue
             nb: Bind | None = b
             for expr, val in zip(pat.args, f.args):
@@ -385,9 +440,21 @@ class RuleEvaluator:
     def _priority(self, clause: dict[str, Any], b: Bind) -> int:
         if all(b.has(v) for v in _clause_vars(clause)):
             return 0
-        if set(clause) & GENERATOR_CLAUSES:
+        if set(clause) & GENERATOR_CLAUSES or self._reach_target_var(clause, b) is not None:
             return 1
         return 2
+
+    @staticmethod
+    def _reach_target_var(clause: Any, b: Bind) -> str | None:
+        """`reaches`에서 출발점만 묶였고 도착점이 묶이지 않은 단순 변수면 그 변수 (후보 열거 가능)."""
+        if not isinstance(clause, dict) or len(clause) != 1 or "reaches" not in clause:
+            return None
+        arg = clause["reaches"]
+        to = arg.get("to")
+        if not (_is_var(to) and "." not in to) or b.has(to[1:]):
+            return None
+        unbound = {v for v in _clause_vars(arg) if not b.has(v)}
+        return to[1:] if unbound == {to[1:]} else None
 
     def _solve(self, rule: CompiledRule, clauses: list[dict[str, Any]], b: Bind) -> Iterator[Bind]:
         if not clauses:
@@ -530,7 +597,16 @@ class RuleEvaluator:
                 yield gb
 
     def _c_reaches(self, rule: CompiledRule, arg: dict[str, Any], b: Bind) -> Iterator[Bind]:
-        for gb in self._ground(rule, arg, b):
+        tvar = self._reach_target_var({"reaches": arg}, b)
+        if tvar is not None:
+            # 도착 자산을 전체 도메인 대신 도달 후보에서 (같은 IR 순서로) 열거한다
+            src = self._value(arg["from"], b)
+            grounded: Iterator[Bind] = (
+                b.with_var(tvar, aid) for aid in self.g.reach_candidates(src) if self._in_domain(rule, tvar, aid)
+            )
+        else:
+            grounded = self._ground(rule, arg, b)
+        for gb in grounded:
             src, dst = self._value(arg["from"], gb), self._value(arg["to"], gb)
             port = self._value(arg.get("port"), gb) if "port" in arg else None
             proto = self._value(arg.get("protocol"), gb) if "protocol" in arg else None
@@ -632,6 +708,38 @@ class RuleEvaluator:
 
 
 # ---------------------------------------------------------------------- 변형 실행
+def derive_facts(
+    graph: InfraGraph,
+    profile: dict[str, Any],
+    knowledge: str,
+    rules: list[CompiledRule],
+) -> tuple[set[Fact], dict[Fact, list[DerivationStep]]]:
+    """(profile, knowledge)의 사실·유도 단계를 고정점까지 만든다. 외부 반출 가정(egress)과는 무관하다."""
+    facts, derivs = initial_facts(graph, profile, knowledge)
+    ev = RuleEvaluator(graph, rules, profile.get("capability", "medium"), knowledge)
+    return ev.run(facts, derivs)
+
+
+def _result(
+    graph: InfraGraph,
+    profile: dict[str, Any],
+    knowledge: str,
+    egress: str,
+    facts: set[Fact],
+    derivs: dict[Fact, list[DerivationStep]],
+) -> VariantResult:
+    goals, dag = evaluate_goals(graph, facts, derivs, egress)
+    return VariantResult(
+        profile_id=profile.get("id", "default"),
+        knowledge=knowledge,
+        egress=egress,
+        facts=facts,
+        derivations=derivs,
+        goals=goals,
+        dag=dag,
+    )
+
+
 def run_variant_rules(
     graph: InfraGraph,
     profile: dict[str, Any],
@@ -641,34 +749,30 @@ def run_variant_rules(
 ) -> VariantResult:
     """단일 (profile, knowledge, egress) 변형을 DSL 규칙으로 고정점까지 실행한다.
 
-    초기 사실과 목표 판정은 얇은 엔진과 같은 함수를 쓴다 (목표 판정은 WBS 3.3 DAG로 대체 예정).
+    초기 사실은 얇은 엔진과 같은 함수(`common.initial_facts`)를 쓰고, 목표는 역방향 DAG(`dag.py`)로 판정한다.
     """
-    from .thin import _evaluate_goals, _initial_facts
-
     if rules is None:
         rules = load_ruleset()
-    facts, derivs = _initial_facts(graph, profile, knowledge)
-    ev = RuleEvaluator(graph, rules, profile.get("capability", "medium"), knowledge)
-    facts, derivs = ev.run(facts, derivs)
-    return VariantResult(
-        profile_id=profile.get("id", "default"),
-        knowledge=knowledge,
-        egress=egress,
-        facts=facts,
-        derivations=derivs,
-        goals=_evaluate_goals(graph, facts, derivs, egress),
-    )
+    facts, derivs = derive_facts(graph, profile, knowledge, rules)
+    return _result(graph, profile, knowledge, egress, facts, derivs)
 
 
 def analyze_doc_rules(doc: dict[str, Any], rules: list[CompiledRule] | None = None) -> list[VariantResult]:
-    """IR 문서의 모든 공격자 프로필 × 분석 변형을 DSL 규칙으로 실행한다."""
-    from .thin import resolve_profiles
+    """IR 문서의 모든 공격자 프로필 × 분석 변형을 DSL 규칙으로 실행한다.
 
+    egress 가정은 목표 판정에만 쓰이므로 고정점은 (프로필, knowledge)마다 한 번만 계산하고 공유한다.
+    변형마다 사실 집합·유도 사전은 얕은 복사본을 받는다.
+    """
     graph = InfraGraph(doc)
     if rules is None:
         rules = load_ruleset()
-    return [
-        run_variant_rules(graph, prof, var["knowledge"], var["egress"], rules)
-        for prof in resolve_profiles(graph)
-        for var in profile_variants(prof)
-    ]
+    out: list[VariantResult] = []
+    for prof in resolve_profiles(graph):
+        cache: dict[str, tuple[set[Fact], dict[Fact, list[DerivationStep]]]] = {}
+        for var in profile_variants(prof):
+            kn = var["knowledge"]
+            if kn not in cache:
+                cache[kn] = derive_facts(graph, prof, kn, rules)
+            facts, derivs = cache[kn]
+            out.append(_result(graph, prof, kn, var["egress"], set(facts), dict(derivs)))
+    return out

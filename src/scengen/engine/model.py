@@ -102,6 +102,7 @@ class VariantResult:
     facts: set[Fact] = field(default_factory=set)
     derivations: dict[Fact, list[DerivationStep]] = field(default_factory=dict)
     goals: list[GoalOutcome] = field(default_factory=list)
+    dag: Any = None  # dag.AttackDag (순환 import를 피하려고 Any)
 
 
 def unwrap_attr(val: Any, default: Any = None) -> tuple[Any, float, str]:

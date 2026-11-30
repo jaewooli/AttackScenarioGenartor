@@ -127,9 +127,15 @@ def _cmd_analyze(args: argparse.Namespace) -> int:
             return 1
     for v in variants:
         print(f"=== [{v.profile_id}] knowledge={v.knowledge}, egress={v.egress} (사실 {len(v.facts)}개) ===")
+        if args.dag and v.dag is not None:
+            st = v.dag.stats()
+            print(
+                f"  [DAG] 목표 {st['goals']}, 사실 노드 {st['facts']}, 유도 단계 {st['steps']}, "
+                f"SCC {st['sccs']}, 순환이라 뺀 단계 {st['dropped_cyclic_steps']}"
+            )
         for g in v.goals:
             mark = "달성" if g.achieved else "미달성"
-            print(f"  - {g.goal_id} ({g.harm}, impact={g.impact_level}): {mark} p={g.prob:.4f}")
+            print(f"  - {g.goal_id} ({g.harm}, impact={g.impact_level}): {mark} p={g.prob:.4g}")
             if g.achieved and args.paths:
                 for idx, path in enumerate(g.paths, 1):
                     print(f"    [경로 {idx}]")
@@ -185,6 +191,7 @@ def main(argv: list[str] | None = None) -> int:
         help="rules: DSL 규칙 평가기(기본), thin: 얇은 엔진(회귀 기준선)",
     )
     p_ana.add_argument("--paths", action="store_true", help="달성된 목표의 대표 경로 출력")
+    p_ana.add_argument("--dag", action="store_true", help="변형마다 목표 DAG 크기(사실 노드, 유도 단계, SCC, 순환이라 뺀 단계) 출력")
     p_ana.set_defaults(func=_cmd_analyze)
 
     p_rul = sub.add_parser("rules", help="규칙셋(src/scengen/rules/*.yaml) 로드 및 검증")

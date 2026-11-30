@@ -67,7 +67,7 @@
 |---|---|---|---|---|
 | 3.1 | IR 로더와 그래프 구성 (그룹 상속, 도달성 계산) + DSL 규칙 평가기 | `src/scengen/engine/graph.py`, `rule_eval.py` | 12-14 ~ 12-16 | ✅ 11-27 |
 | 3.2 | 목표 자동 생성 (스펙 8.4) | `src/scengen/engine/goals.py` | 12-17 ~ 12-18 | ✅ 11-26 |
-| 3.3 | 역방향 AND/OR DAG 구성 + tabling | DAG 생성기 | 12-21 ~ 12-24 | ⬜ |
+| 3.3 | 역방향 AND/OR DAG 구성 + tabling (+ semi-naive 평가, 공용 부분 분리, 규모 회귀) | `src/scengen/engine/dag.py`, `common.py` | 12-21 ~ 12-24 | ✅ 11-30 |
 | 3.4 | 분포 기반 확률 계산 (몬테카를로) | 확률 모듈 | 12-28 ~ 12-31 | ⬜ |
 | 3.5 | 위험도와 top-k 추출, 결과 JSON 형식, **변형별 결과와 변형 간 순위 차이** | CLI 출력 | 01-04 ~ 01-06 | ⬜ |
 | 3.6 | GOAD end-to-end 실행 | 실행 결과 | 01-07 ~ 01-08 | ⬜ |

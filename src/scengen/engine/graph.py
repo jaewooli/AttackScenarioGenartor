@@ -66,6 +66,9 @@ class InfraGraph:
             self.rel_index_to[(r["type"], r["to"])].append(len(lst))
             lst.append(r)
 
+        self._asset_pos: dict[str, int] = {aid: i for i, aid in enumerate(self.assets)}
+        self._reach_cand_cache: dict[str, list[str]] = {}
+
         # 그룹별 routes_via 원본 매핑 (경유 장비 제외 여부 판정용)
         self._group_routes_via: dict[str, list[str]] = defaultdict(list)
         for r in doc.get("relations") or []:
@@ -189,6 +192,25 @@ class InfraGraph:
                     continue
             matches.append(ReachMatch(src_asset, dst_asset, obj_confidence(r), r))
         return matches
+
+    def reach_candidates(self, src_asset: str) -> list[str]:
+        """src_asset에서 reaches 엣지가 가리킬 수 있는 자산(자신 포함), IR 자산 순서.
+
+        도달 여부는 확정하지 않는다 (포트·경유 장비는 can_reach로 다시 확인). 규칙 평가기가
+        도착 자산을 전체 자산 대신 이 후보에서 열거하도록 쓴다.
+        """
+        hit = self._reach_cand_cache.get(src_asset)
+        if hit is not None:
+            return hit
+        cands: set[str] = {src_asset} if src_asset in self.assets else set()
+        refs = [src_asset] + [GROUP_PREFIX + gid for gid in self.asset_groups(src_asset)]
+        all_reaches = self.by_type.get("reaches", [])
+        for ref in refs:
+            for i in self.rel_index_from.get(("reaches", ref), ()):
+                cands.update(self.expand_ref_assets(all_reaches[i]["to"]))
+        out = sorted(cands, key=self._asset_pos.__getitem__)
+        self._reach_cand_cache[src_asset] = out
+        return out
 
     def has_egress_to_external(self, src_asset: str) -> list[ReachMatch]:
         """src_asset에서 external 타입 자산으로 나가는 reaches 엣지가 있는지 확인."""
