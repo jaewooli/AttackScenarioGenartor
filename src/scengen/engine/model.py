@@ -78,6 +78,10 @@ class DerivationStep:
     prob: float
     note: str = ""
     source_relations: tuple[str, ...] = ()
+    # 몬테카를로용 분해 (규칙 평가기만 채운다). factor가 None이면 prob을 고정 확률로 쓴다.
+    # 성공 확률 = min(PROB_MAX, θ(규칙 beta 표본) × factor), 그리고 evidence의 IR 근거가 모두 참일 때만 성공
+    factor: float | None = None
+    evidence: tuple[tuple[str, float], ...] = ()
 
 
 @dataclass
@@ -90,6 +94,7 @@ class GoalOutcome:
     impact_level: str
     prob: float
     paths: list[list[DerivationStep]] = field(default_factory=list)
+    mc: Any = None  # montecarlo.MCEstimate (몬테카를로를 돌렸을 때만)
 
 
 @dataclass

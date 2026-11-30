@@ -10,7 +10,8 @@
    그다음 관계·자산 생성 절, 마지막으로 도메인 열거가 필요한 절을 평가한다.
 3. `knows` 전제를 확인한다 (`uninformed` 변형만. `informed`에서는 전제에서 빠진다).
 4. 확률 = base 분포 기대값 × 일치한 modifiers × (capability_scale이면 역량 계수) × Π(사용한 IR 관계·속성 confidence).
-   base 분포 표본화는 WBS 3.4(몬테카를로)에서 한다.
+   단계에는 IR 근거 이외의 계수(`factor` = modifiers × 역량 계수)와 IR 근거별 확신도(`evidence`)를 따로 남긴다.
+   몬테카를로(`montecarlo.py`, WBS 3.4)는 base를 beta 분포에서 뽑고 IR 근거를 표본 안에서 공유한다.
 
 재현성: 사실·자산·관계를 항상 정해진 순서로 순회하므로 PYTHONHASHSEED와 무관하게 같은 결과가 나온다.
 """
@@ -62,7 +63,7 @@ class Bind:
 
     env: tuple[tuple[str, Any], ...] = ()
     conf: float = 1.0
-    evidence: tuple[str, ...] = ()
+    evidence: tuple[tuple[str, float], ...] = ()  # (IR 근거 키, 확신도). 같은 키는 몬테카를로 표본 안에서 공유
     premises: tuple[Fact, ...] = ()
     perm_action: str | None = None
 
@@ -78,9 +79,11 @@ class Bind:
     def with_var(self, var: str, value: Any) -> Bind:
         return Bind(self.env + ((var, value),), self.conf, self.evidence, self.premises, self.perm_action)
 
-    def scaled(self, factor: float, evidence: str | None = None) -> Bind:
-        ev = self.evidence + ((evidence,) if evidence else ())
-        return Bind(self.env, self.conf * factor, ev, self.premises, self.perm_action)
+    def scaled(self, factor: float, evidence: str) -> Bind:
+        """IR 근거 1건(키 = 어떤 관계·속성인지)의 확신도를 곱한다. 같은 근거를 두 번 쓰면 한 번만 곱한다."""
+        if any(k == evidence for k, _ in self.evidence):
+            return self
+        return Bind(self.env, self.conf * factor, self.evidence + ((evidence, factor),), self.premises, self.perm_action)
 
     def with_premise(self, fact: Fact) -> Bind:
         return Bind(self.env, self.conf, self.evidence, self.premises + (fact,), self.perm_action)
@@ -116,6 +119,8 @@ class CompiledRule:
     capability_scale: bool
     modifiers: list[tuple[dict[str, Any], float]] = field(default_factory=list)
     techniques: tuple[str, ...] = ()
+    alpha: float = 1.0
+    beta: float = 1.0
 
 
 def _compile_requires(items: list[Any]) -> list[Any]:
@@ -147,6 +152,8 @@ def compile_rule(raw: dict[str, Any]) -> CompiledRule:
         capability_scale=bool(prob.get("capability_scale")),
         modifiers=mods,
         techniques=tuple(raw.get("attack_techniques") or ()),
+        alpha=a,
+        beta=b,
     )
 
 
@@ -317,22 +324,22 @@ class RuleEvaluator:
                 yield from self._emit(rule, fb)
 
     def _emit(self, rule: CompiledRule, b: Bind) -> Iterator[DerivationStep]:
-        p = rule.base_mean
-        for cond, factor in rule.modifiers:
+        factor = 1.0  # IR 근거가 아닌 계수 (modifiers × 역량 계수)
+        for cond, mf in rule.modifiers:
             if next(iter(self._solve(rule, [cond], b)), None) is not None:
-                p *= factor
+                factor *= mf
         if rule.capability_scale:
-            p *= self.cap
-        p = round(min(PROB_MAX, p * b.conf), 4)
+            factor *= self.cap
+        p = round(min(PROB_MAX, rule.base_mean * factor * b.conf), 4)
         if p <= 0.0:
             return
-        sources = tuple(dict.fromkeys(b.evidence))
+        sources = tuple(k for k, _ in b.evidence)
         for pat in rule.adds:
             concl = Fact(pat.kind, tuple(str(self._value(a, b)) for a in pat.args))
             if concl in b.premises:
                 continue  # 자기 자신을 다시 유도하는 단계는 만들지 않는다
             note = ", ".join(f"{k}={v}" for k, v in b.env if not str(k).startswith("_"))
-            yield DerivationStep(rule.id, concl, b.premises, p, note, sources)
+            yield DerivationStep(rule.id, concl, b.premises, p, note, sources, factor, b.evidence)
 
     # ------------------------------------------------------------------ 사실 패턴
     def _match_fact(self, rule: CompiledRule, pat: FactPattern, b: Bind) -> Iterator[Bind]:
@@ -678,10 +685,10 @@ class RuleEvaluator:
             if "action_in" in arg and r.get("action", REL_ATTR_DEFAULTS["action"]) not in arg["action_in"]:
                 continue
             expand = arg.get("expand_groups", True) and r.get("inherit") is not False
-            base = b.scaled(
-                obj_confidence(r) * (CONDITION_FACTOR if r.get("condition") else 1.0),
-                f"{rtype}:{r['from']}->{r['to']}",
-            )
+            rel_key = f"{rtype}:{r['from']}->{r['to']}"
+            base = b.scaled(obj_confidence(r), rel_key)
+            if r.get("condition"):
+                base = base.scaled(CONDITION_FACTOR, f"condition:{rel_key}")
             if rtype == "has_permission":
                 base = base.with_action(r.get("action", REL_ATTR_DEFAULTS["action"]))
             for fb in self._endpoint(rule, arg.get("from"), r["from"], base, expand):
@@ -698,7 +705,7 @@ class RuleEvaluator:
                         if _is_var(expected):
                             nb = self._unify(rule, expected, val, nb)
                             if nb is not None and raw is not None and conf < 1.0:
-                                nb = nb.scaled(conf)
+                                nb = nb.scaled(conf, f"{rel_key}.{k}")
                         elif val != expected:
                             nb = None
                         if nb is None:

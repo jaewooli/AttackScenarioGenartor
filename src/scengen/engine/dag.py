@@ -11,7 +11,8 @@
    그래서 (SCC 위상 순서, 순위)가 위상 순서가 되고, 모든 사실은 최단 유도 단계를 하나 이상 가진다.
    11-28 임시 계산(순위만 사용)은 순환과 무관한 우회 경로까지 버렸는데, 여기서는 SCC 밖 우회 경로를 모두 남긴다.
 4. **확률(점 추정)**: AND = 곱, OR = noisy-OR. 공유 전제를 독립으로 보므로 근사다.
-   분포·공유 표본 기반 계산은 WBS 3.4(몬테카를로)에서 이 DAG 위에 올린다.
+   분포·공유 표본 기반 계산은 `montecarlo.py`(WBS 3.4)가 한다. 표본 안에서는 순환을 끊을 필요가 없으므로
+   몬테카를로는 순환이라 뺀 단계까지 포함한 `all_steps`를 쓴다.
 
 재현성: 사실은 문자열 순서, 단계는 유도 그래프에 기록된 순서로 순회한다.
 """
@@ -69,6 +70,7 @@ class AttackDag:
 
     goals: list[GoalDag]
     steps: dict[Fact, list[DerivationStep]] = field(default_factory=dict)  # 남긴 단계 (DAG 간선)
+    all_steps: dict[Fact, list[DerivationStep]] = field(default_factory=dict)  # 목표 쪽 모든 단계 (순환 단계 포함, 몬테카를로용)
     rank: dict[Fact, int] = field(default_factory=dict)
     scc: dict[Fact, int] = field(default_factory=dict)
     prob: dict[Fact, float] = field(default_factory=dict)
@@ -321,6 +323,7 @@ def build_dag(goals: list[GoalDag], derivs: dict[Fact, list[DerivationStep]]) ->
             else:
                 dag.dropped += 1
         kept_all[f] = kept
+    dag.all_steps = {f: [s for s in derivs.get(f, ()) if all(p in rank for p in s.premises)] for f in nodes}
     # 버린 순환 단계로만 이어지던 사실은 목표와 무관해졌으므로 남긴 단계로 다시 거꾸로 펼친다
     for f in _backward_closure(roots, kept_all):
         if f in kept_all:

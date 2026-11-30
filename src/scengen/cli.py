@@ -115,17 +115,29 @@ def _cmd_analyze(args: argparse.Namespace) -> int:
             print(f"{args.file}: {err}", file=sys.stderr)
         return 1
 
+    from .engine.montecarlo import MCConfig, attach_mc, rule_betas
+
     notes: list[str] = []
+    betas: dict[str, tuple[float, float]] = {}
     if args.engine == "thin":
         variants = analyze_doc(doc, notes)
     else:
-        from .engine.rule_eval import RuleEvalError
+        from .engine.rule_eval import RuleEvalError, load_ruleset
 
         try:
-            variants = analyze_doc_rules(doc, notes=notes)
+            rules = load_ruleset()
+            variants = analyze_doc_rules(doc, rules=rules, notes=notes)
         except RuleEvalError as e:
             print(f"rules/: {e}", file=sys.stderr)
             return 1
+        betas = rule_betas(rules)
+    if args.samples > 0:
+        cfg = MCConfig(outer=args.samples, inner=args.inner, seed=args.seed)
+        attach_mc(variants, betas, cfg)
+        print(
+            f"[몬테카를로] 바깥 표본 {cfg.outer} × 안 표본 {cfg.inner}, 시드 {cfg.seed}. mc = 평균 [90% 구간]. "
+            "'구간 거침'은 확률이 작아 구간에 표본 잡음이 크다는 뜻 (--inner를 늘림)"
+        )
     for note in notes:
         print(f"[참고] {note}")
     for v in variants:
@@ -138,7 +150,8 @@ def _cmd_analyze(args: argparse.Namespace) -> int:
             )
         for g in v.goals:
             mark = "달성" if g.achieved else "미달성"
-            print(f"  - {g.goal_id} ({g.harm}, impact={g.impact_level}): {mark} p={g.prob:.4g}")
+            mc = f" mc={g.mc}" if g.mc is not None else ""
+            print(f"  - {g.goal_id} ({g.harm}, impact={g.impact_level}): {mark} p={g.prob:.4g}{mc}")
             if g.achieved and args.paths:
                 for idx, path in enumerate(g.paths, 1):
                     print(f"    [경로 {idx}]")
@@ -195,6 +208,9 @@ def main(argv: list[str] | None = None) -> int:
     )
     p_ana.add_argument("--paths", action="store_true", help="달성된 목표의 대표 경로 출력")
     p_ana.add_argument("--dag", action="store_true", help="변형마다 목표 DAG 크기(사실 노드, 유도 단계, SCC, 순환이라 뺀 단계) 출력")
+    p_ana.add_argument("--samples", type=int, default=200, help="몬테카를로 바깥 표본 수 (규칙 분포·IR 확신도). 0이면 점 추정만")
+    p_ana.add_argument("--inner", type=int, default=100, help="몬테카를로 안 표본 수 (바깥 표본마다 단계 성공 시도)")
+    p_ana.add_argument("--seed", type=int, default=0, help="몬테카를로 시드 (같은 시드 = 같은 결과)")
     p_ana.set_defaults(func=_cmd_analyze)
 
     p_rul = sub.add_parser("rules", help="규칙셋(src/scengen/rules/*.yaml) 로드 및 검증")

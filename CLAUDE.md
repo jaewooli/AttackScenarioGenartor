@@ -61,7 +61,7 @@
 | `STATUS.md` | 현재 단계, 진행 상황, 결정 기록, 막힌 것 |
 | `docs/ir-spec.md` | IR 스펙 (현재 v0.2) |
 | `docs/attacker-state.md` | 공격자 상태 모델 (WBS 2.1) |
-| `docs/rule-dsl.md` | 규칙 DSL 형식, 평가기 실행 의미, 목표 DAG (WBS 2.2, 3.1, 3.3) |
+| `docs/rule-dsl.md` | 규칙 DSL 형식, 평가기 실행 의미, 목표 DAG, 몬테카를로 (WBS 2.2, 3.1, 3.3, 3.4) |
 | `docs/ir-field-audit.md` | IR 필드 감사 (엔진이 읽는가 × 입력에서 얻는가) |
 | `docs/mitigation-coverage.md` | ATT&CK 완화책 대조표 (**생성 문서**, 원본: `src/scengen/ir/mitigation_map.yaml`) |
 | `docs/config-keys.md` | 설정 키 사전 (**생성 문서**, 원본: `src/scengen/ir/vocab.py`) |
@@ -69,12 +69,13 @@
 | `docs/samples/` | 샘플 인프라 IR |
 | `src/scengen/` | 패키지 (`ir/validate.py`: 검증기, `schema/`: JSON Schema, `cli.py`) |
 | `src/scengen/rules/*.yaml` | 공격 단계 규칙 (`core.yaml`: 기준 규칙, `extended.yaml`: 확장). 패키지에 포함되어 설치된다 |
-| `src/scengen/engine/` | `rule_eval.py`: 규칙 평가기(기본 엔진), `dag.py`: 목표 DAG·목표 판정, `common.py`: 시작 상태·프로필 해석, `thin.py`: 얇은 엔진(회귀 기준선), `graph.py`, `goals.py`, `model.py` |
+| `src/scengen/engine/` | `rule_eval.py`: 규칙 평가기(기본 엔진), `dag.py`: 목표 DAG·목표 판정(점 추정), `montecarlo.py`: 몬테카를로 확률(평균·90% 구간), `common.py`: 시작 상태·프로필 해석, `thin.py`: 얇은 엔진(회귀 기준선), `graph.py`, `goals.py`, `model.py` |
 | `tests/` | pytest (`synth_infra.py`: 규모 회귀용 합성 인프라 생성기) |
 
-개발 명령: `.venv/bin/scengen validate <파일>`, `.venv/bin/scengen rules`, `.venv/bin/scengen analyze <파일> [--paths] [--dag] [--engine thin]`, `.venv/bin/pytest`
+개발 명령: `.venv/bin/scengen validate <파일>`, `.venv/bin/scengen rules`, `.venv/bin/scengen analyze <파일> [--paths] [--dag] [--engine thin] [--samples N --inner K --seed S]`, `.venv/bin/pytest`
 - 규칙을 바꾸면 `scengen rules`와 `tests/test_rule_eval.py`(core 규칙 사실 집합 = 얇은 엔진)가 통과해야 한다.
 - 평가기를 바꾸면 `tests/test_dag.py`(semi-naive = 기준 구현, DAG 위상 순서, 규모 회귀)가 통과해야 한다.
+- 확률 계산을 바꾸면 `tests/test_montecarlo.py`(공유 전제·공유 근거·순환 우회, 단계 분해 = 점 추정, 시드 재현)가 통과해야 한다.
 스펙을 바꾸면 JSON Schema와 검증기, 샘플을 함께 맞추고 테스트를 돌린다.
 - 스키마 필드를 추가·삭제하면 `docs/ir-field-audit.md` 표에 판정을 적어야 테스트가 통과한다.
 - 설정 키를 추가하면 `docs/samples/shop-hybrid.ir.yaml`에서 한 번 이상 쓰고, 생성 문서를 다시 만든다.
