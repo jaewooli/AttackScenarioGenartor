@@ -476,6 +476,37 @@ def _(d: Doc) -> None:
     r["source"], r["confidence"] = "assumed", 0.3
 
 
+# ---------------------------------------------------------------------- 3차: 불확실한 값 (스펙 3.1)
+@probe("U01", "불확실성", "패치 수준을 모른다고 명시 (source: unknown → 사전분포)", "g-dom", "up",
+       note="균등 사전분포에서 current·lagging·unsupported 중 하나. 계수 기대값이 1보다 커서 상승")
+def _(d: Doc) -> None:
+    _cfg(d, "web-01", "host.patch_currency", {"source": "unknown"})
+
+
+@probe("U02", "불확실성", "패치 수준을 분포로 (assumed, lagging 0.8 / current 0.2)", "g-dom", "up")
+def _(d: Doc) -> None:
+    _cfg(d, "web-01", "host.patch_currency",
+         {"source": "assumed", "distribution": {"kind": "categorical", "p": {"lagging": 0.8, "current": 0.2}}})
+
+
+@probe("U03", "불확실성", "DLP가 있다고 추정 (inferred 0.5)", "g-exfil", "down",
+       note="확정(N11)보다 덜 내려가야 함")
+def _(d: Doc) -> None:
+    _gcfg(d, "net-app", "network.dlp", {"value": True, "source": "inferred", "confidence": 0.5})
+
+
+@probe("U04", "불확실성", "서비스 실행 권한을 user로 추정 (inferred 0.5) → 고권한일 가능성", "g-dom", "up",
+       note="나머지 확률의 사전분포에 system·admin이 있어 R10-priv가 생김")
+def _(d: Doc) -> None:
+    _rels(d, "runs", "web-01", "svc-web")[0]["privilege"] = {"value": "user", "source": "inferred", "confidence": 0.5}
+
+
+@probe("U05", "불확실성", "같은 구간 상호 도달을 분포로 (bernoulli 0.5)", "g-read", "reach")
+def _(d: Doc) -> None:
+    PROBE_BY_ID["N12"].edit(d)
+    _gcfg(d, "net-dmz", "network.intra_segment_reach", {"source": "assumed", "distribution": {"kind": "bernoulli", "p": 0.5}})
+
+
 # ---------------------------------------------------------------------- 세부 수준 (LoD)
 @probe("L01", "세부 수준", "웹 서버를 L0로 (역할·망만, 서비스 모름)", "g-dom", "reach",
        note="정보가 적어도 동작해야 함 (CLAUDE.md 1장). 확률은 L1보다 낮아도 됨")

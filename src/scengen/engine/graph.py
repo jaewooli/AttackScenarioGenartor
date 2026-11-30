@@ -6,6 +6,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 from typing import Any
 
+from .attrs import attr_distribution, config_domain
 from .model import obj_confidence, unwrap_attr
 
 GROUP_PREFIX = "group:"
@@ -124,9 +125,10 @@ class InfraGraph:
         for gid, g in self.groups.items():
             if g.get("kind") not in SEGMENT_KINDS:
                 continue
-            val, conf, src = self.get_group_config(gid, INTRA_SEGMENT_KEY)
-            if val is True:
-                self.open_segments[gid] = conf if src != "unknown" else 1.0
+            raw = self.group_config_raw(gid, INTRA_SEGMENT_KEY)
+            p_open = attr_distribution(raw, (True, False)).get(True, 0.0) if raw is not None else 0.0
+            if p_open > 0.0:
+                self.open_segments[gid] = p_open
         self._segment_members: dict[str, list[str]] = defaultdict(list)
         if self.open_segments:
             for aid, asset in self.assets.items():
@@ -167,14 +169,17 @@ class InfraGraph:
             return self.assets_in_group(ref)
         return [ref] if ref in self.assets else []
 
-    def get_config(self, asset_id: str, key: str, default: Any = None) -> tuple[Any, float, str]:
-        """우선순위(자산 > 그룹 > context.defaults > 기본값)로 설정 값을 조회한다."""
+    def config_raw(self, asset_id: str, key: str) -> tuple[Any, str]:
+        """우선순위(자산 > 그룹 > 상위 그룹 > context.defaults)로 찾은 설정 원본과 그 값이 적힌 곳.
+
+        적힌 곳(`config:<자산>`, `config:group:<그룹>`, `config:context`)은 몬테카를로 근거 키가 된다.
+        그룹에 적힌 값은 소속 자산 모두가 같은 표본 값을 쓴다 (스펙 3.1: 같은 속성은 표본 안에서 공유).
+        """
         asset = self.assets.get(asset_id)
         if asset:
             cfg = asset.get("config") or {}
             if key in cfg:
-                return unwrap_attr(cfg[key], default)
-            # 직접 소속 그룹부터 조상 순서로 탐색
+                return cfg[key], f"config:{asset_id}"
             queue = list(asset.get("groups") or [])
             visited: set[str] = set()
             while queue:
@@ -187,15 +192,28 @@ class InfraGraph:
                     continue
                 gcfg = g.get("config") or {}
                 if key in gcfg:
-                    return unwrap_attr(gcfg[key], default)
+                    return gcfg[key], f"config:group:{gid}"
                 if g.get("parent"):
                     queue.append(g["parent"])
         if key in self.defaults:
-            return unwrap_attr(self.defaults[key], default)
-        return default, 0.0, "unknown"
+            return self.defaults[key], "config:context"
+        return None, ""
 
-    def get_group_config(self, group_id: str, key: str, default: Any = None) -> tuple[Any, float, str]:
-        """그룹 설정 값 (그룹 > 상위 그룹 > context.defaults)."""
+    def get_config(self, asset_id: str, key: str, default: Any = None) -> tuple[Any, float, str]:
+        """우선순위(자산 > 그룹 > context.defaults > 기본값)로 설정 값을 조회한다 (점 값, 얇은 엔진용)."""
+        raw, origin = self.config_raw(asset_id, key)
+        if not origin:
+            return default, 0.0, "unknown"
+        return unwrap_attr(raw, default)
+
+    def config_dist(self, asset_id: str, key: str) -> tuple[str, dict[Any, float]]:
+        """설정 값의 분포 (스펙 3.1)와 근거 키. 적지 않은 설정은 빈 분포."""
+        raw, origin = self.config_raw(asset_id, key)
+        if not origin:
+            return "", {}
+        return f"{origin}.{key}", attr_distribution(raw, config_domain(key))
+
+    def group_config_raw(self, group_id: str, key: str) -> Any:
         cur: str | None = group_id
         seen: set[str] = set()
         while cur and cur not in seen:
@@ -205,11 +223,16 @@ class InfraGraph:
                 break
             gcfg = g.get("config") or {}
             if key in gcfg:
-                return unwrap_attr(gcfg[key], default)
+                return gcfg[key]
             cur = g.get("parent")
-        if key in self.defaults:
-            return unwrap_attr(self.defaults[key], default)
-        return default, 0.0, "unknown"
+        return self.defaults.get(key)
+
+    def get_group_config(self, group_id: str, key: str, default: Any = None) -> tuple[Any, float, str]:
+        """그룹 설정 값 (그룹 > 상위 그룹 > context.defaults)."""
+        raw = self.group_config_raw(group_id, key)
+        if raw is None:
+            return default, 0.0, "unknown"
+        return unwrap_attr(raw, default)
 
     def _denied(self, src_asset: str, dst_asset: str, port: int | None, protocol: str | None) -> bool:
         """거부 도달 규칙이 이 연결을 막는지. 포트가 적힌 거부는 그 포트만 막는다 (포트를 묻지 않으면 막지 않음)."""

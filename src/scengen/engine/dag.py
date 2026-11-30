@@ -23,18 +23,19 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import Any
 
-from .common import egress_path, foothold_fact_for
+from .common import egress_path
 from .goals import generate_auto_goals
-from .graph import InfraGraph, strip_group_prefix
-from .model import DerivationStep, Fact, GoalOutcome
+from .graph import InfraGraph, is_group_ref, strip_group_prefix
+from .model import DerivationStep, Fact, GoalOutcome, priv_at_least
 
 
 @dataclass(frozen=True)
 class CondNode:
-    """목표 조건 트리의 노드. op: all | any | fact | never.
+    """목표 조건 트리의 노드. op: all | any | fact | never | always.
 
     `fact` 잎의 `factor`는 사실 확률에 곱하는 상수다 (예: 외부 반출 경로 확신도).
     `never`는 판정 시점에 성립할 수 없는 잎(사실이 유도되지 않음, 반출 경로 없음)이다.
+    `always`는 변형의 가정으로 이미 성립한 잎이다 (informed 변형의 `knows`).
     """
 
     op: str
@@ -51,6 +52,11 @@ class CondNode:
 
 
 NEVER = CondNode("never")
+ALWAYS = CondNode("always")
+
+# 스키마가 허용하는 조건 잎 (스펙 8.3). 엔진이 모르는 잎이 조용히 NEVER가 되지 않도록 여기서 확인한다
+LEAF_KINDS = ("exfiltrated", "read", "tampered", "destroyed", "disrupted", "misused",
+              "acts_as", "has_credential", "controls", "privilege", "knows")
 
 
 @dataclass
@@ -132,7 +138,16 @@ def build_condition(
     facts: set[Fact],
     egress: str,
 ) -> CondNode:
-    """IR 목표 조건을 조건 노드로 옮긴다. 성립할 수 없는 잎은 NEVER."""
+    """IR 목표 조건을 조건 노드로 옮긴다 (스펙 8.3: all/any 중첩 + 잎). 성립할 수 없는 잎은 NEVER.
+
+    잎 의미:
+    - exfiltrated: data_access(d, read) × 반출 경로 확신도 / read: data_access(d, read) / tampered·destroyed: data_access(d, write)
+    - disrupted: 업무 서비스·의존 자산·그 실행 호스트 중 하나의 admin 이상 거점
+    - misused: 대상 종류에 따라 그룹 → controls, 신원 → acts_as, 자격증명 → has_credential, 데이터 → 쓰기,
+      업무 서비스 → disrupted와 같은 거점, 그 밖의 자산(호스트·서비스·장비·저장소·정책) → admin 이상 거점
+    - privilege: {asset, level} → 그 수준 이상의 거점 / acts_as, has_credential, controls: 그 사실
+    - knows: uninformed 변형에서는 그 사실, informed 변형(구조를 안다고 가정, knows 사실 없음)에서는 이미 성립
+    """
     if "all" in cond:
         return CondNode("all", tuple(build_condition(c, graph, facts, egress) for c in cond["all"]))
     if "any" in cond:
@@ -151,27 +166,64 @@ def build_condition(
     if "tampered" in cond or "destroyed" in cond:
         return leaf(Fact.data_access(str(cond.get("tampered") or cond.get("destroyed")), "write"))
     if "disrupted" in cond:
-        # 업무 서비스 자체 또는 의존 자산(과 그 실행 호스트) 중 하나의 admin 이상 거점
-        biz = str(cond["disrupted"])
-        deps = [r["to"] for r in graph.by_type.get("depends_on", []) if r["from"] == biz]
-        alts: list[CondNode] = []
-        for cid in [biz] + deps:
-            for hid in [cid] + [r["from"] for r in graph.by_type.get("runs", []) if r["to"] == cid]:
-                fh = foothold_fact_for(facts, hid, "admin")
-                if fh:
-                    alts.append(CondNode("fact", fact=fh, label=f"disrupt via {hid}"))
-        return CondNode("any", tuple(alts)) if alts else NEVER
+        return _service_control(str(cond["disrupted"]), graph, facts, "disrupt")
+    if "misused" in cond:
+        target = str(cond["misused"])
+        if is_group_ref(target) or target in graph.groups:
+            return leaf(Fact.controls(strip_group_prefix(target)))
+        kind = (graph.assets.get(target) or {}).get("type")
+        if kind == "identity":
+            return leaf(Fact.acts_as(target))
+        if kind == "credential":
+            return leaf(Fact.has_credential(target))
+        if kind == "data":
+            return leaf(Fact.data_access(target, "write"))
+        if kind == "business_service":
+            return _service_control(target, graph, facts, "misuse")
+        holders = [target] + [r["from"] for r in graph.by_type.get("hosts", []) if r["to"] == target]
+        return _any_or_never([n for h in holders for n in _footholds_at_least(facts, h, "admin", f"misuse via {h}")])
+    if "privilege" in cond:
+        spec = cond["privilege"] or {}
+        return _any_or_never(_footholds_at_least(facts, str(spec.get("asset")), str(spec.get("level", "admin")), "privilege"))
+    if "knows" in cond:
+        f = Fact.knows(str(cond["knows"]))
+        if f in facts:
+            return leaf(f)
+        return ALWAYS if not any(x.kind == "knows" for x in facts) else NEVER
     if "acts_as" in cond:
         return leaf(Fact.acts_as(str(cond["acts_as"])))
     if "has_credential" in cond:
         return leaf(Fact.has_credential(str(cond["has_credential"])))
     if "controls" in cond:
         return leaf(Fact.controls(strip_group_prefix(str(cond["controls"]))))
-    return NEVER
+    raise ValueError(f"알 수 없는 목표 조건 잎: {sorted(cond)} (허용: {LEAF_KINDS})")
+
+
+def _footholds_at_least(facts: set[Fact], asset: str, level: str, label: str) -> list[CondNode]:
+    """asset의 level 이상 거점 사실 각각 (OR 대안). 최고 수준 하나만 보면 낮은 수준 경로를 놓친다."""
+    return [
+        CondNode("fact", fact=f, label=label)
+        for f in sorted(facts, key=str)
+        if f.kind == "foothold" and f.args[0] == asset and priv_at_least(f.args[1], level)
+    ]
+
+
+def _any_or_never(alts: list[CondNode]) -> CondNode:
+    return CondNode("any", tuple(alts)) if alts else NEVER
+
+
+def _service_control(biz: str, graph: InfraGraph, facts: set[Fact], verb: str) -> CondNode:
+    """업무 서비스 자체 또는 의존 자산(과 그 실행 호스트) 중 하나의 admin 이상 거점."""
+    deps = [r["to"] for r in graph.by_type.get("depends_on", []) if r["from"] == biz]
+    alts: list[CondNode] = []
+    for cid in [biz] + deps:
+        for hid in [cid] + [r["from"] for r in graph.by_type.get("runs", []) if r["to"] == cid]:
+            alts.extend(_footholds_at_least(facts, hid, "admin", f"{verb} via {hid}"))
+    return _any_or_never(alts)
 
 
 def _achieved(node: CondNode) -> bool:
-    if node.op == "fact":
+    if node.op in ("fact", "always"):
         return True
     if node.op == "all":
         return bool(node.children) and all(_achieved(c) for c in node.children)
@@ -182,6 +234,8 @@ def _achieved(node: CondNode) -> bool:
 
 def _cond_prob(node: CondNode, prob: dict[Fact, float]) -> float:
     """조건 트리 확률 (AND = 곱, OR = noisy-OR). 중간 반올림은 하지 않는다 (작은 결합 목표가 0이 되던 문제)."""
+    if node.op == "always":
+        return 1.0
     if node.op == "fact":
         return prob.get(node.fact, 0.0) * node.factor  # type: ignore[arg-type]
     if node.op == "all":

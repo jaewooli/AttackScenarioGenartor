@@ -28,6 +28,7 @@ from ..ir.validate import profile_variants
 from ..rules.loader import RULES_DIR, WHEN_CLAUSES, load_rules
 from .common import graph_for_profile, initial_facts, resolve_profiles, segment_notes
 from .dag import evaluate_goals
+from .attrs import REL_ATTR_DOMAINS, attr_distribution, ev_in, negate
 from .graph import InfraGraph, is_group_ref, strip_group_prefix
 from .model import CAPABILITY_FACTOR, PRIVILEGE_ORDER, DerivationStep, Fact, VariantResult, obj_confidence, priv_at_least, unwrap_attr
 
@@ -498,8 +499,21 @@ class RuleEvaluator:
             yield from self._eval_clause(rule, branch, b)
 
     def _c_not(self, rule: CompiledRule, arg: dict[str, Any], b: Bind) -> Iterator[Bind]:
-        if next(iter(self._eval_clause(rule, arg, b)), None) is None:
-            yield b
+        """안쪽 절이 확정으로 맞으면 실패. 불확실한 근거 하나로만 맞으면 그 근거의 부정을 달고 성립 (스펙 3.1).
+
+        안쪽 바인딩 하나가 불확실한 근거를 둘 이상 쓰면 부정이 OR가 되어 근거 목록(AND)으로 적을 수 없으므로
+        실패로 본다 (보수적 근사).
+        """
+        have = set(b.evidence)
+        out = b
+        for ib in self._eval_clause(rule, arg, b):
+            added = [e for e in ib.evidence if e not in have]
+            unsure = [e for e in added if e[1] < 1.0]
+            if len(unsure) != 1 or len(added) != len(unsure):
+                return
+            key, conf = negate(*unsure[0])
+            out = out.scaled(conf, key)
+        yield out
 
     def _c_neq(self, rule: CompiledRule, arg: list[Any], b: Bind) -> Iterator[Bind]:
         for gb in self._ground(rule, arg, b):
@@ -581,11 +595,21 @@ class RuleEvaluator:
                 yield gb
 
     def _c_config(self, rule: CompiledRule, arg: list[Any], b: Bind) -> Iterator[Bind]:
+        """설정 값이 맞는지. 값이 불확실하면(스펙 3.1) 맞을 수 있는 값마다 "그 값이다" 근거를 단다."""
         for gb in self._ground(rule, arg[0], b):
             aid = self._value(arg[0], gb)
-            val, conf, _ = self.g.get_config(aid, arg[1])
-            if val is not None and val == arg[2]:
-                yield gb.scaled(conf if conf > 0 else 1.0, f"config:{aid}.{arg[1]}")
+            attr, dist = self.g.config_dist(aid, arg[1])
+            for v, p in dist.items():
+                if v is None or p <= 0.0:
+                    continue
+                nb = self._unify(rule, arg[2], v, gb) if _is_var(arg[2]) else (gb if v == arg[2] else None)
+                if nb is None:
+                    continue
+                if p >= 1.0:
+                    yield nb
+                else:
+                    key, q = ev_in(attr, dist, v)
+                    yield nb.scaled(q, key)
 
     def _c_config_set(self, rule: CompiledRule, arg: list[Any], b: Bind) -> Iterator[Bind]:
         for gb in self._ground(rule, arg[0], b):
@@ -699,25 +723,32 @@ class RuleEvaluator:
                 base = base.with_action(r.get("action", REL_ATTR_DEFAULTS["action"]))
             for fb in self._endpoint(rule, arg.get("from"), r["from"], base, expand):
                 for tb in self._endpoint(rule, arg.get("to"), r["to"], fb, expand):
-                    nb: Bind | None = tb
-                    for k, expected in attrs.items():
-                        raw = r.get(k)
-                        val, conf, _ = unwrap_attr(raw, REL_ATTR_DEFAULTS.get(k))
-                        if raw is None:
-                            val, conf = REL_ATTR_DEFAULTS.get(k), 1.0
-                        if val is None:
-                            nb = None
-                            break
-                        if _is_var(expected):
-                            nb = self._unify(rule, expected, val, nb)
-                            if nb is not None and raw is not None and conf < 1.0:
-                                nb = nb.scaled(conf, f"{rel_key}.{k}")
-                        elif val != expected:
-                            nb = None
-                        if nb is None:
-                            break
-                    if nb is not None:
-                        yield nb
+                    yield from self._rel_attrs(rule, r, rel_key, list(attrs.items()), tb)
+
+    def _rel_attrs(
+        self, rule: CompiledRule, r: dict[str, Any], rel_key: str, items: list[tuple[str, Any]], b: Bind
+    ) -> Iterator[Bind]:
+        """관계 속성 조건. 속성이 불확실하면(스펙 3.1) 맞을 수 있는 값마다 근거를 달아 나눈다."""
+        if not items:
+            yield b
+            return
+        (k, expected), rest = items[0], items[1:]
+        raw = r.get(k)
+        if raw is None:
+            default = REL_ATTR_DEFAULTS.get(k)
+            dist = {} if default is None else {default: 1.0}
+        else:
+            dist = attr_distribution(raw, REL_ATTR_DOMAINS.get(k))
+        for v, p in dist.items():
+            if v is None or p <= 0.0:
+                continue
+            xb = self._unify(rule, expected, v, b) if _is_var(expected) else (b if v == expected else None)
+            if xb is None:
+                continue
+            if p < 1.0:
+                key, q = ev_in(f"{rel_key}.{k}", dist, v)
+                xb = xb.scaled(q, key)
+            yield from self._rel_attrs(rule, r, rel_key, rest, xb)
 
 
 # ---------------------------------------------------------------------- 변형 실행

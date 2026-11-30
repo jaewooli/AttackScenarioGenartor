@@ -27,6 +27,7 @@ from typing import Any, Iterable
 
 import numpy as np
 
+from .attrs import parse_interval
 from .dag import AttackDag, CondNode
 from .model import DerivationStep, Fact, VariantResult
 
@@ -74,6 +75,13 @@ class _Sampler:
         self.betas = betas
         self._theta: dict[str, np.ndarray] = {}
         self._ev: dict[str, np.ndarray] = {}
+        self._u: dict[str, np.ndarray] = {}
+
+    def _uniform(self, attr: str) -> np.ndarray:
+        """속성 하나의 표본당 균등 난수 (그 속성의 값을 고르는 데 쓴다)."""
+        if attr not in self._u:
+            self._u[attr] = _rng(self.cfg.seed, "attr", attr).random(self.cfg.outer)
+        return self._u[attr]
 
     def theta(self, rule_id: str) -> np.ndarray:
         if rule_id not in self._theta:
@@ -82,7 +90,18 @@ class _Sampler:
         return self._theta[rule_id]
 
     def evidence(self, key: str, conf: float) -> np.ndarray:
-        """IR 근거가 참인 바깥 표본. 같은 키는 처음 본 확신도로 고정한다."""
+        """IR 근거가 참인 바깥 표본. 같은 키는 처음 본 확신도로 고정한다.
+
+        구간 키(`속성#in[lo,hi]`)는 그 속성의 균등 난수가 구간에 들어가는지, `!키`는 그 근거의 부정이다.
+        """
+        iv = parse_interval(key)
+        if iv is not None:
+            attr, inside, lo, hi = iv
+            u = self._uniform(attr)
+            hit = (u >= lo) & (u < hi)
+            return hit if inside else ~hit
+        if key.startswith("!"):
+            return ~self.evidence(key[1:], 1.0 - conf)
         if key not in self._ev:
             if conf >= 1.0:
                 self._ev[key] = np.ones(self.cfg.outer, dtype=bool)
@@ -144,6 +163,8 @@ def _fixpoint(dag: AttackDag, sampler: _Sampler) -> dict[Fact, np.ndarray]:
 
 def _cond(node: CondNode, val: dict[Fact, np.ndarray], sampler: _Sampler) -> np.ndarray:
     m = sampler.cfg.outer * sampler.cfg.inner
+    if node.op == "always":
+        return np.ones(m, dtype=bool)
     if node.op == "fact":
         out = val.get(node.fact, np.zeros(m, dtype=bool))  # type: ignore[arg-type]
         if node.factor < 1.0:

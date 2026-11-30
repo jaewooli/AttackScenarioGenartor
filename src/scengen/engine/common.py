@@ -131,8 +131,10 @@ def initial_facts(graph: InfraGraph, profile: dict[str, Any], knowledge: str) ->
 
 
 def _dlp(graph: InfraGraph, asset_id: str) -> float:
-    val, _, _ = graph.get_config(asset_id, "network.dlp")
-    return DLP_FACTOR if val is True else 1.0
+    """DLP 계수의 기대값 (DLP가 있을 확률 q: q × DLP_FACTOR + (1 − q))."""
+    _, dist = graph.config_dist(asset_id, "network.dlp")
+    q = dist.get(True, 0.0)
+    return q * DLP_FACTOR + (1.0 - q)
 
 
 def egress_path(graph: InfraGraph, facts: set[Fact], data_id: str, egress: str) -> tuple[bool, float, str]:

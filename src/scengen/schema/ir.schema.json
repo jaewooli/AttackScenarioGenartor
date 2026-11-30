@@ -878,11 +878,34 @@
                 "description": "실행 계정 (identity)"
               },
               "privilege": {
-                "enum": [
-                  "system",
-                  "admin",
-                  "user",
-                  "restricted"
+                "anyOf": [
+                  {
+                    "enum": [
+                      "system",
+                      "admin",
+                      "user",
+                      "restricted"
+                    ]
+                  },
+                  {
+                    "allOf": [
+                      {
+                        "$ref": "#/$defs/attr_object"
+                      },
+                      {
+                        "properties": {
+                          "value": {
+                            "enum": [
+                              "system",
+                              "admin",
+                              "user",
+                              "restricted"
+                            ]
+                          }
+                        }
+                      }
+                    ]
+                  }
                 ]
               }
             }
@@ -934,11 +957,34 @@
                 "type": "string"
               },
               "privilege": {
-                "enum": [
-                  "system",
-                  "admin",
-                  "user",
-                  "restricted"
+                "anyOf": [
+                  {
+                    "enum": [
+                      "system",
+                      "admin",
+                      "user",
+                      "restricted"
+                    ]
+                  },
+                  {
+                    "allOf": [
+                      {
+                        "$ref": "#/$defs/attr_object"
+                      },
+                      {
+                        "properties": {
+                          "value": {
+                            "enum": [
+                              "system",
+                              "admin",
+                              "user",
+                              "restricted"
+                            ]
+                          }
+                        }
+                      }
+                    ]
+                  }
                 ]
               }
             }
@@ -955,21 +1001,69 @@
           "then": {
             "properties": {
               "logon": {
-                "enum": [
-                  "interactive",
-                  "remote_interactive",
-                  "network",
-                  "service",
-                  "batch",
-                  "unknown"
+                "anyOf": [
+                  {
+                    "enum": [
+                      "interactive",
+                      "remote_interactive",
+                      "network",
+                      "service",
+                      "batch",
+                      "unknown"
+                    ]
+                  },
+                  {
+                    "allOf": [
+                      {
+                        "$ref": "#/$defs/attr_object"
+                      },
+                      {
+                        "properties": {
+                          "value": {
+                            "enum": [
+                              "interactive",
+                              "remote_interactive",
+                              "network",
+                              "service",
+                              "batch",
+                              "unknown"
+                            ]
+                          }
+                        }
+                      }
+                    ]
+                  }
                 ]
               },
               "frequency": {
-                "enum": [
-                  "persistent",
-                  "periodic",
-                  "occasional",
-                  "unknown"
+                "anyOf": [
+                  {
+                    "enum": [
+                      "persistent",
+                      "periodic",
+                      "occasional",
+                      "unknown"
+                    ]
+                  },
+                  {
+                    "allOf": [
+                      {
+                        "$ref": "#/$defs/attr_object"
+                      },
+                      {
+                        "properties": {
+                          "value": {
+                            "enum": [
+                              "persistent",
+                              "periodic",
+                              "occasional",
+                              "unknown"
+                            ]
+                          }
+                        }
+                      }
+                    ]
+                  }
                 ]
               }
             }
@@ -1002,7 +1096,25 @@
           "then": {
             "properties": {
               "encrypted": {
-                "type": "boolean"
+                "anyOf": [
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "allOf": [
+                      {
+                        "$ref": "#/$defs/attr_object"
+                      },
+                      {
+                        "properties": {
+                          "value": {
+                            "type": "boolean"
+                          }
+                        }
+                      }
+                    ]
+                  }
+                ]
               },
               "key_ref": {
                 "$ref": "#/$defs/ref"
@@ -1024,9 +1136,30 @@
                 "type": "string"
               },
               "direction": {
-                "enum": [
-                  "one_way",
-                  "bidirectional"
+                "anyOf": [
+                  {
+                    "enum": [
+                      "one_way",
+                      "bidirectional"
+                    ]
+                  },
+                  {
+                    "allOf": [
+                      {
+                        "$ref": "#/$defs/attr_object"
+                      },
+                      {
+                        "properties": {
+                          "value": {
+                            "enum": [
+                              "one_way",
+                              "bidirectional"
+                            ]
+                          }
+                        }
+                      }
+                    ]
+                  }
                 ]
               }
             }
